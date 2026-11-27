@@ -161,11 +161,24 @@ async function chooseFiles() {
   if (!r.canceled) openFiles(r.filePaths);
 }
 
+// the plain installer (no converter inside): say what is coming
+const CONVERTER_INFO = "https://github.com/NectroGT/stepviewer/tree/main/converter#readme";
+async function converterInProgress() {
+  const r = await dialog.showMessageBox(win, {
+    type: "info", title: "PDF to STEP", buttons: ["OK", "Learn more"], defaultId: 0, cancelId: 0,
+    message: "PDF to STEP is in progress",
+    detail: "A converter that builds 3D STEP models from PDF drawings is being developed and will come to this app in a later version. "
+      + "Until then it can be run from the source code on a computer with Python.",
+  });
+  if (r.response === 1) shell.openExternal(CONVERTER_INFO);
+}
+
 function menu() {
   return Menu.buildFromTemplate([
     { label: "File", submenu: [
       { label: "Open…", accelerator: "CmdOrCtrl+O", click: chooseFiles },
-      ...(CONVERTER ? [{ label: "PDF to STEP…", accelerator: "CmdOrCtrl+Shift+P", click: openConverter }] : []),
+      CONVERTER ? { label: "PDF to STEP…", accelerator: "CmdOrCtrl+Shift+P", click: openConverter }
+        : { label: "PDF to STEP (in progress)…", click: converterInProgress },
       { type: "separator" },
       { role: "quit", label: "Exit" },
     ] },
@@ -177,7 +190,7 @@ function menu() {
     { label: "Help", submenu: [
       { label: "About ConnectIQ STP Viewer", click: () => dialog.showMessageBox(win, {
         type: "info", title: "About", message: `ConnectIQ STP Viewer ${app.getVersion()}`,
-        detail: "Opens STEP, IGES and BREP files on this computer and measures parts.\nFiles are never uploaded.",
+        detail: "Opens STEP, IGES and BREP files (and STL, OBJ, 3MF and glTF meshes) on this computer and measures parts.\nFiles are never uploaded.",
       }) },
     ] },
   ]);
