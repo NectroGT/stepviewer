@@ -1,5 +1,18 @@
 # ConnectIQ STP Viewer
 
+## Install the Windows app
+
+**[Download ConnectIQ STP Viewer for Windows](https://github.com/NectroGT/stepviewer/releases/latest/download/ConnectIQ.STP.Viewer.Setup.exe)** (latest version, about 120 MB)
+
+Run the downloaded `ConnectIQ.STP.Viewer.Setup.exe`. It installs for your user account and adds Start-menu and
+desktop shortcuts; installing a newer version over an older one updates it. The installer isn't code-signed, so
+Windows may show "Windows protected your PC": click **More info**, then **Run anyway**.
+
+All versions and release notes: [Releases](https://github.com/NectroGT/stepviewer/releases).
+No install needed for the web version: https://nectrogt.github.io/stepviewer/
+
+## What's here
+
 | Folder | What it is |
 | --- | --- |
 | [`site/`](site/) | The viewer: open STEP, IGES and BREP files (and STL, OBJ, 3MF and glTF meshes) in the browser, then measure, cut, estimate weight and compare. Published to GitHub Pages at https://nectrogt.github.io/stepviewer/. |
