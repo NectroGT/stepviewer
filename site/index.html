@@ -338,7 +338,10 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .err { color: var(--mark); font-weight: 500; }
 .start-icon { display: block; width: 80px; height: 80px; margin: 0 auto 2px; }
 .start-title { margin: 4px 0 0; font: 600 20px/1.2 var(--font-head); text-wrap: balance; }
-.start-btn { justify-self: center; height: 44px; padding: 0 20px; font-size: 15px; margin-top: 4px; }
+.formats { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 4px 12px; margin: 2px 0 0; font-size: 13px; text-align: left; }
+.formats dt { color: var(--muted); }
+.formats dd { margin: 0; font-weight: 500; }
+.start-btn {justify-self: center; height: 44px; padding: 0 20px; font-size: 15px; margin-top: 4px; }
 .drop { outline: 3px dashed var(--accent); outline-offset: -8px; }
 
 /* DXF drawings: a 2D view per file (app.js, dxf-viewer). While one is shown, the 3D-only
@@ -372,7 +375,7 @@ body.wire .cutbar, body.wire .stockbar, body.wire .drawer .defmat { display: non
     </div>
     <button class="btn icon" id="themeBtn" type="button" aria-label="Theme"></button>
     <button class="btn unit" id="unitBtn" aria-label="Switch units">mm</button>
-    <button class="btn primary" id="openBtn" aria-label="Open STEP or DXF files">
+    <button class="btn primary" id="openBtn" aria-label="Open files">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5h6l2 2h8v12z"/></svg>
       <span class="lbl">Open</span>
     </button>

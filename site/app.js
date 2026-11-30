@@ -1749,8 +1749,13 @@
   function showStart() {
     setReadout("");
     busy(`<img class="start-icon" src="icons/logo-160.png" alt="" width="80" height="80">
-      <h2 class="start-title">Open a STEP file</h2>
-      <div class="hint">Choose one or more .stp or .step files from your phone. Each opens in its own tab. IGES and BREP work too, meshes (STL, OBJ, 3MF, glTF) and DXF drawings.</div>
+      <h2 class="start-title">Open a model or drawing</h2>
+      <div class="hint">Choose one or more files. Each opens in its own tab.</div>
+      <dl class="formats">
+        <dt>CAD models</dt><dd>STEP, IGES, BREP</dd>
+        <dt>Meshes</dt><dd>STL, OBJ, 3MF, glTF / GLB</dd>
+        <dt>Drawings</dt><dd>DXF (2D and 3D)</dd>
+      </dl>
       <button class="btn primary start-btn" type="button" data-open>Choose files</button>`);
   }
 
