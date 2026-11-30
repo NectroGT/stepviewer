@@ -70,6 +70,7 @@
     if (faceOverlay) faceOverlay.material.color.copy(accentColor);
     selected.forEach((m) => m.material.emissive.copy(accentColor));
     docs.forEach((d) => d.dxf && d.viewer.SetClearColor(v("--viewport") || "#dde3e9"));
+    docs.forEach((d) => d.wire && d.meshes.forEach((m) => m.material.color.set(wireColor(m.userData.rgb))));
     requestRender();
   }
   new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -202,7 +203,7 @@
   }
   const visibleBox = (list) => { const b = new THREE.Box3(); list.forEach((m) => { if (m.visible) b.union(m.geometry.boundingBox); }); return b; };
   function enterCompare(b) {
-    if (!active || !b || b === active || active.dxf || b.dxf) return; // 3D models only
+    if (!active || !b || b === active || !solid(active) || !solid(b)) return; // solid and mesh models only
     if (cut.on) setCut(false);
     if (stock.on) setStock(false);
     clearSelection(); clearMarks();
@@ -255,6 +256,9 @@
   }
 
   // ---------- tabs ----------
+  // Kinds of tab: solid/mesh models (the default), 2D drawings (doc.dxf, dxf-viewer) and 3D DXF
+  // wireframes (doc.wire: line segments in the 3D view). Compare is for solid models only.
+  const solid = (d) => !d.dxf && !d.wire;
   function activate(doc) {
     if (active === doc) return;
     if (cmp) exitCompare();
@@ -266,13 +270,14 @@
       scene.remove(active.group); active.tree.remove();
     }
     active = doc;
-    setDxfMode(!!doc.dxf);
+    setDocMode(doc);
     if (doc.dxf) {
       meshes = []; doc.el.hidden = false; $("tree").appendChild(doc.tree);
       $("fileName").textContent = doc.name; dxfReadout(doc); renderTabs();
       return;
     }
     meshes = doc.meshes;
+    if (doc.wire) { if (cut.on) setCut(false); if (stock.on) setStock(false); } // not for bare lines
     scene.add(doc.group);
     if (!doc.treeBuilt) { buildTree(doc.root, doc.tree); doc.treeBuilt = true; }
     $("tree").appendChild(doc.tree);
@@ -300,7 +305,7 @@
     docs.splice(i, 1);
     if (!active) {
       if (docs.length) activate(docs[Math.min(i, docs.length - 1)]);
-      else { setDxfMode(false); $("fileName").textContent = "No file"; showStart(); }
+      else { setDocMode(null); $("fileName").textContent = "No file"; showStart(); }
     }
     renderTabs(); requestRender(); checkMemory(false);
   }
@@ -309,17 +314,17 @@
     el.hidden = docs.length < 2;
     const ab = (d) => (!cmp ? "" : d === active ? '<b class="ab">A</b>' : d === cmp.b ? '<b class="ab">B</b>' : "");
     el.innerHTML = docs.map((d, i) => `<span class="tab${d === active ? " on" : cmp && d === cmp.b ? " onb" : ""}"><button class="tn" type="button" role="tab" aria-selected="${d === active}" data-tab="${i}" title="${esc(d.name)}${d.mem ? ` · ${memText(d.mem)} of memory` : ""}">${ab(d)}${esc(d.name)}</button><button class="tx" type="button" data-close="${i}" aria-label="Close ${esc(d.name)}">×</button></span>`).join("")
-      + (docs.filter((d) => !d.dxf).length >= 2 && active && !active.dxf ? `<button class="cmp" type="button" data-compare aria-pressed="${!!cmp}">${cmp ? "End compare" : "Compare"}</button>` : "");
+      + (docs.filter(solid).length >= 2 && active && solid(active) ? `<button class="cmp" type="button" data-compare aria-pressed="${!!cmp}">${cmp ? "End compare" : "Compare"}</button>` : "");
     const on = el.querySelector(".on"); if (on && !el.hidden) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   $("tabs").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tab]"), x = e.target.closest("[data-close]"), c = e.target.closest("[data-compare]");
     if (c) {
       if (cmp) exitCompare();
-      else enterCompare(lastActive && lastActive !== active && !lastActive.dxf && docs.includes(lastActive) ? lastActive : docs.find((d) => d !== active && !d.dxf));
+      else enterCompare(lastActive && lastActive !== active && solid(lastActive) && docs.includes(lastActive) ? lastActive : docs.find((d) => d !== active && solid(d)));
     } else if (t) {
       const d = docs[+t.dataset.tab];
-      if (!cmp || d.dxf) activate(d); // a drawing ends compare
+      if (!cmp || !solid(d)) activate(d); // a drawing ends compare
       else if (d !== active && d !== cmp.b) enterCompare(d); // while comparing, a third tab replaces B
     } else if (x) closeDoc(docs[+x.dataset.close]);
   });
@@ -448,6 +453,7 @@
   cutOutline.visible = false; cutOutline.frustumCulled = false; cutOutline.renderOrder = 7;
   scene.add(cutOutline);
   function cutDoc(doc, on) {
+    if (doc.wire) return;
     doc.meshes.forEach((m) => {
       m.material.clippingPlanes = on ? cutPlanes : null;
       m.material.side = on ? THREE.FrontSide : THREE.DoubleSide; // back faces become the section fill
@@ -967,7 +973,10 @@
       dist: "Tap two points. Corners snap. Tap two flat faces for thickness, or two holes for centre distance.",
     }[m];
   }
-  function showHint() { setReadout(`<div class="hint">${hintFor(mode)}</div>`); }
+  function showHint() {
+    if (active && active.wire) { wireReadout(active); return; }
+    setReadout(`<div class="hint">${hintFor(mode)}</div>`);
+  }
   const head = (kind, name) => `<div class="head"><span class="kind">${kind}</span><span class="name">${esc(name)}</span><button class="more" type="button" data-more>Details</button><button class="x" aria-label="Clear" data-clear>×</button></div>`;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   readout.addEventListener("click", (e) => {
@@ -1081,6 +1090,7 @@
   }
   function onTap(x, y) {
     if (!meshes.length || cmp) return; // comparing is view-only
+    if (active.wire) { wireTap(x, y); return; }
     const res = pick(x, y);
     if (!res) { if (mode !== "dist") { clearSelection(); showHint(); } return; }
     const mesh = res.hit.object, fi = faceIndexOf(mesh, res.hit.faceIndex);
@@ -1124,6 +1134,7 @@
   // re-draw whatever the panel is showing (after a unit or material change)
   function refreshReadout() {
     if (active && active.dxf) dxfReadout(active);
+    else if (active && active.wire) { if (picks.length) distReadout(); else showHint(); }
     else if (cmp) compareReadout();
     else if (mode === "dist" && picks.length) distReadout();
     else if (selectedGroup) groupReadout(selectedGroup);
@@ -1299,6 +1310,7 @@
       cb.checked = vis === ids.length; cb.indeterminate = vis > 0 && vis < ids.length;
     });
     if (cmp) compareReadout(); // shown parts changed
+    else if (active && active.wire && !picks.length) wireReadout(active); // its size changed
   }
   function setVisible(ids, on) {
     ids.forEach((i) => { meshes[i].visible = on; });
@@ -1315,7 +1327,7 @@
       meshes.forEach((m, i) => { m.visible = ids.includes(i); });
       syncChecks(); frame(); closeDrawer(); return;
     }
-    if (cmp) return; // comparing is view-only
+    if (cmp || active.wire) return; // comparing is view-only; a wireframe's rows are layers
     if (row.tagName === "SUMMARY") {
       if (mode !== "part") document.querySelector('.mode[data-mode="part"]').click();
       selectGroup(ids, row.querySelector(".nm").textContent, row);
@@ -1435,6 +1447,8 @@
     const head = await file.slice(0, 256 * 1024).text();
     if (head.startsWith("AutoCAD Binary DXF")) throw new Error("This is a binary DXF, which can't be read here. Save it as an ASCII DXF and open that.");
     const um = /\$INSUNITS\s*\r?\n\s*70\s*\r?\n\s*(\d+)/.exec(head);
+    const wire = await readWire(file); // has height: 3D wireframe instead of a flat drawing
+    if (wire) return wireDoc(wire, file);
     const [{ DxfViewer, Color }, workerUrl] = await dxfReady();
     // Shown (under the loading card) while it loads, so the drawing is fitted to the real view size.
     // dxf-viewer restyles the element it is given (position: relative), so it gets an inner one
@@ -1481,16 +1495,132 @@
     return doc;
   }
   function disposeDxf(doc) {
+    if (doc.wire) { doc.meshes.forEach((m) => { m.geometry.dispose(); m.material.dispose(); }); return; }
     const r = doc.viewer.HasRenderer() ? doc.viewer.GetRenderer() : null;
     try { doc.viewer.Destroy(); } catch (err) { console.warn(err); }
     if (r) r.forceContextLoss(); // give the WebGL context back now; browsers allow only a few
     doc.el.remove();
   }
-  function setDxfMode(on) {
-    document.body.classList.toggle("dxf", on); // on <body>: the drawer sits outside .app
-    $("drawerTitle").textContent = $("partsLbl").textContent = on ? "Layers" : "Parts";
-    $("partsBtn").setAttribute("aria-label", on ? "Show layers list" : "Show parts list");
+  // Which controls show (index.html): body.dxf for 2D drawings, body.wire for 3D wireframes.
+  // On <body> because the drawer sits outside .app.
+  function setDocMode(doc) {
+    const layers = !!doc && (doc.dxf || doc.wire);
+    document.body.classList.toggle("dxf", !!doc && !!doc.dxf);
+    document.body.classList.toggle("wire", !!doc && !!doc.wire);
+    $("drawerTitle").textContent = $("partsLbl").textContent = layers ? "Layers" : "Parts";
+    $("partsBtn").setAttribute("aria-label", layers ? "Show layers list" : "Show parts list");
   }
+  // ---------- 3D DXF wireframes ----------
+  // A DXF whose geometry has height (a 3D wireframe, 3D faces, circles tilted out of the XY
+  // plane) would look wrong flat, e.g. a pyramid becomes a square with a cross. The wire worker
+  // (vendor/dxf/dxf-wire-worker.js, tools/dxf-bundle/wire.js) checks for height and, when there is
+  // some, turns the drawing into line segments in mm. Those open in the 3D view instead: one
+  // LineSegments per layer and colour, listed by layer in the drawer. Views, FIT and DIM work as
+  // for models; taps measure point to point, snapping to line ends. Text and hatches are not drawn.
+  let dxfWireUrl = null;
+  async function readWire(file) { // null: the drawing is flat (or the 3D reader failed), show it in 2D
+    let url;
+    try {
+      url = await (dxfWireUrl ||= fetch("vendor/dxf/dxf-wire-worker.js").then((r) => { if (!r.ok) throw new Error(`dxf-wire-worker.js: HTTP ${r.status}`); return r.text(); })
+        .then((src) => URL.createObjectURL(new Blob([src], { type: "text/javascript" })))
+        .catch((err) => { dxfWireUrl = null; throw err; }));
+    } catch (err) { console.warn("3D DXF reader unavailable, showing the drawing flat.", err); return null; }
+    const buf = await file.arrayBuffer(), w = new Worker(url);
+    try {
+      const res = await new Promise((resolve, reject) => {
+        dxfJob = { reject };
+        w.onmessage = (e) => (e.data.error ? reject(new Error(e.data.error)) : resolve(e.data));
+        w.onerror = (e) => { e.preventDefault(); reject(new Error("The 3D DXF reader stopped.")); };
+        w.postMessage({ buf }, [buf]);
+      });
+      return res.flat ? null : res;
+    } catch (err) {
+      if (err.cancelled) throw err;
+      console.warn("Couldn't read the DXF as 3D, showing it flat.", err);
+      return null;
+    } finally { dxfJob = null; w.terminate(); }
+  }
+  // Colour 7 (white/black in CAD) follows the theme's text colour; colours too close to the
+  // background are mixed halfway towards it so they stay visible.
+  const isInk = (rgb) => rgb == null || rgb === 0xffffff || rgb === 0;
+  function wireColor(rgb) {
+    const fg = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--fg").trim() || "#16202a");
+    if (isInk(rgb)) return fg;
+    const c = new THREE.Color(rgb), bg = new THREE.Color(viewportColor());
+    const lum = (k) => 0.2126 * k.r + 0.7152 * k.g + 0.0722 * k.b;
+    const a = lum(c) + 0.05, b = lum(bg) + 0.05;
+    return Math.max(a, b) / Math.min(a, b) < 1.6 ? c.lerp(fg, 0.5) : c;
+  }
+  function wireDoc(res, file) {
+    const doc = { wire: true, name: file.name, size: file.size, group: new THREE.Group(), meshes: [],
+      tree: document.createElement("div"), treeBuilt: true, view: null,
+      units: res.units, skipped: res.skipped, segments: res.segments, layerCount: res.layers.length, mem: 0 };
+    const shown = new Map(res.layers.map((l) => [l.name, l.visible])); // layers switched off in the file start hidden
+    res.parts.forEach((p, i) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(p.positions, 3));
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      const m = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: wireColor(p.color) }));
+      m.userData = { index: i, name: p.layer, rgb: p.color };
+      m.visible = shown.get(p.layer) !== false;
+      doc.group.add(m); doc.meshes.push(m);
+      doc.mem += 2 * p.positions.byteLength; // kept by the page, and again on the graphics chip
+    });
+    if (!doc.meshes.length) throw Object.assign(new Error("The file opened but has no lines in it."), { friendly: true });
+    res.layers.forEach((l) => { // one row per layer: show / hide / Isolate, like a part
+      const ids = doc.meshes.filter((m) => m.userData.name === l.name).map((m) => m.userData.index);
+      const row = makeRow(l.name, ids, 0, false), sw = document.createElement("span"), rgb = doc.meshes[ids[0]].userData.rgb;
+      sw.className = "sw"; sw.style.background = isInk(rgb) ? "var(--fg)" : "#" + rgb.toString(16).padStart(6, "0");
+      row.querySelector("input").after(sw);
+      doc.tree.appendChild(row);
+    });
+    return doc;
+  }
+  // A tap measures: it snaps to the nearest line end within reach, otherwise to the nearest point
+  // on a line under the finger. Two taps give the distance (distReadout).
+  function wireTap(x, y) {
+    const r = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3();
+    let best = null, bestD = 22;
+    meshes.forEach((m) => {
+      if (!m.visible) return;
+      const P = m.geometry.attributes.position.array;
+      for (let i = 0; i < P.length; i += 3) {
+        v.set(P[i], P[i + 1], P[i + 2]).project(camera);
+        if (v.z > 1) continue; // behind the camera
+        const d = Math.hypot(((v.x + 1) / 2) * r.width + r.left - x, ((1 - v.y) / 2) * r.height + r.top - y);
+        if (d < bestD) { bestD = d; best = new THREE.Vector3(P[i], P[i + 1], P[i + 2]); }
+      }
+    });
+    if (!best) {
+      raycaster.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), camera);
+      const perPx = (2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / r.height;
+      raycaster.params.Line.threshold = 10 * perPx; // about 10 px either side of a line
+      const hit = raycaster.intersectObjects(meshes.filter((m) => m.visible), false)[0];
+      raycaster.params.Line.threshold = 1;
+      if (hit) {
+        const P = hit.object.geometry.attributes.position.array, i = hit.index; // segment i .. i+1
+        best = new THREE.Vector3();
+        raycaster.ray.distanceSqToSegment(new THREE.Vector3().fromArray(P, 3 * i), new THREE.Vector3().fromArray(P, 3 * i + 3), null, best);
+      }
+    }
+    if (!best) return;
+    if (picks.length >= 2) clearMarks();
+    picks.push({ point: best, face: null });
+    addDot(best);
+    if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }
+    distReadout(); requestRender();
+  }
+  function wireReadout(doc) {
+    const box = visibleBox(meshes), s = box.isEmpty() ? null : box.getSize(new THREE.Vector3());
+    const skipped = Object.entries(doc.skipped).map(([t, n]) => `${n} × ${t}`).join(", ");
+    setReadout(`${head("3D drawing", doc.name)}
+      <div class="big">${s ? `${sizeStr(s)} <small>${unit}</small>` : "No layers shown"}</div>
+      <div class="hint">Tap two points to measure; they snap to line ends. Drag to turn, pinch to zoom.</div>
+      <dl class="kv"><dt>Line segments</dt><dd>${doc.segments.toLocaleString()}</dd><dt>Layers</dt><dd>${doc.layerCount}</dd>
+      <dt>Drawing units</dt><dd>${doc.units || "not set in the file, read as mm"}</dd>
+      ${skipped ? `<dt>Not drawn</dt><dd>${esc(skipped)}</dd>` : ""}</dl>`);
+  }
+
   function dxfFit(doc) {
     const b = doc.viewer.GetBounds(), o = doc.viewer.GetOrigin(); if (!b) return;
     doc.viewer.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);

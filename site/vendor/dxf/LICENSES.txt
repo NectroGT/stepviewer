@@ -1,4 +1,4 @@
-Third-party code bundled into dxf-viewer.js and dxf-worker.js (built by tools/dxf-bundle).
+Third-party code bundled into dxf-viewer.js, dxf-worker.js and dxf-wire-worker.js (built by tools/dxf-bundle).
 
 ==== dxf-viewer 1.0.51 (MPL-2.0) — Source: https://github.com/vagran/dxf-viewer (unmodified)
 

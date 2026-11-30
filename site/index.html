@@ -352,6 +352,10 @@ details[open] > summary .caret { transform: rotate(90deg); }
 body.dxf .stage > canvas.c3d, body.dxf .dimlabel, body.dxf .label3d, body.dxf .cutbar, body.dxf .stockbar,
 body.dxf .panename, body.dxf .panediv, body.dxf .modes, body.dxf .views .sep,
 body.dxf .views button:not([data-view="fit"]), body.dxf .drawer .defmat { display: none !important; }
+/* 3D DXF wireframes (bare lines): views, FIT and DIM stay; taps measure (no part/face modes),
+   and cut, raw material and the weight's default material don't apply */
+body.wire .modes, body.wire .views [data-view="cut"], body.wire .views [data-view="stock"],
+body.wire .cutbar, body.wire .stockbar, body.wire .drawer .defmat { display: none !important; }
 .row .sw { width: 12px; height: 12px; flex: none; border-radius: 3px; border: 1px solid var(--line); }
 </style>
 </head>

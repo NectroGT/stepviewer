@@ -30,7 +30,7 @@ with a separate .bin file are not read: save as .glb.
 - `occt-import-js.js` / `.wasm`: [occt-import-js](https://github.com/kovacsv/occt-import-js) (Open CASCADE),
   LGPL-2.1 (`license.occt-import-js.txt`, `license.occt.txt`).
 - `fonts/`: IBM Plex, SIL Open Font License 1.1 (`fonts/OFL.txt`).
-- `vendor/dxf/dxf-viewer.js`, `vendor/dxf/dxf-worker.js`: [dxf-viewer](https://github.com/vagran/dxf-viewer)
+- `vendor/dxf/dxf-viewer.js`, `vendor/dxf/dxf-worker.js`, `vendor/dxf/dxf-wire-worker.js`: [dxf-viewer](https://github.com/vagran/dxf-viewer)
   1.0.51 (MPL-2.0, unmodified source at that link), bundled with three.js r186, opentype.js, earcut and
   loglevel (MIT/ISC). Licences in `vendor/dxf/LICENSES.txt`. Built by `tools/dxf-bundle` (see its README);
   loaded only when a DXF file is opened.
@@ -42,4 +42,11 @@ with a separate .bin file are not read: save as .glb.
 A `.dxf` opens as a 2D drawing in its own tab: pan and zoom, FIT, layers on and off in the drawer
 (Layers), and two taps measure the straight distance between them (points don't snap). Sizes are in
 mm or inches when the file sets `$INSUNITS`, otherwise in drawing units. ASCII DXF only; binary DXF
-and DWG are not supported. Compare and the 3D tools apply to STEP/IGES/BREP models only.
+and DWG are not supported. Compare and the 3D tools apply to STEP/IGES/BREP models and meshes only.
+
+A DXF whose geometry has height (a 3D wireframe, 3D faces, circles tilted out of the XY plane) opens in
+the 3D view instead, as lines (`dxf-wire-worker.js`, from `tools/dxf-bundle/wire.js`): the views, FIT and
+DIM work as for models, the drawer lists layers, and two taps measure point to point, snapping to line
+ends. Lines, 3D faces, polylines (also polyface meshes), circles, arcs, ellipses, splines and block
+inserts are drawn; text, hatches, solids and polygon meshes are listed under "Not drawn". Sizes are in
+mm, converted from the file's `$INSUNITS`; with no units set, one drawing unit is read as 1 mm.

@@ -1,6 +1,7 @@
 {
   "name": "dxf-bundle",
   "private": true,
+  "type": "module",
   "description": "Builds site/vendor/dxf/ (dxf-viewer for the STEP viewer page). See README.md.",
   "scripts": {
     "build": "node build.mjs"
