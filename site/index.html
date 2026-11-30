@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <!-- Everything loads from this site only, and the page may not connect anywhere else,
      so an opened model cannot be sent off the device. ('unsafe-eval' is needed by the
-     Open CASCADE engine's generated bindings; it does not allow any network access.) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src blob:; child-src blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+     Open CASCADE engine's generated bindings; it does not allow any network access.
+     connect-src blob: lets the DXF reader fetch the opened file from a blob: address, which
+     only ever points at data already in this page.) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob:; worker-src blob:; child-src blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <script src="theme.js"></script>
-<meta name="description" content="Open STEP files on your phone, browse the part tree, and measure part sizes, hole diameters and distances. Files stay on your device.">
+<meta name="description" content="Open STEP files on your phone, browse the part tree, and measure part sizes, hole diameters and distances. DXF drawings open too. Files stay on your device.">
 <title>ConnectIQ STP Viewer</title>
 <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -338,6 +340,19 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .start-title { margin: 4px 0 0; font: 600 20px/1.2 var(--font-head); text-wrap: balance; }
 .start-btn { justify-self: center; height: 44px; padding: 0 20px; font-size: 15px; margin-top: 4px; }
 .drop { outline: 3px dashed var(--accent); outline-offset: -8px; }
+
+/* DXF drawings: a 2D view per file (app.js, dxf-viewer). While one is shown, the 3D-only
+   controls are hidden; FIT stays, the drawer lists layers, and taps measure distances. */
+.dxfview { position: absolute; inset: 0; }
+.dxfhost { width: 100%; height: 100%; }
+.dxfhost canvas { display: block; touch-action: none; }
+.dxfmarks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.dxfmarks line { stroke: var(--mark); stroke-width: 2; }
+.dxfmarks circle { fill: var(--mark); stroke: var(--surface); stroke-width: 1.5; }
+body.dxf .stage > canvas.c3d, body.dxf .dimlabel, body.dxf .label3d, body.dxf .cutbar, body.dxf .stockbar,
+body.dxf .panename, body.dxf .panediv, body.dxf .modes, body.dxf .views .sep,
+body.dxf .views button:not([data-view="fit"]), body.dxf .drawer .defmat { display: none !important; }
+.row .sw { width: 12px; height: 12px; flex: none; border-radius: 3px; border: 1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -345,7 +360,7 @@ details[open] > summary .caret { transform: rotate(90deg); }
   <header class="bar">
     <button class="btn" id="partsBtn" aria-label="Show parts list">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
-      <span class="lbl">Parts</span>
+      <span class="lbl" id="partsLbl">Parts</span>
     </button>
     <div class="brand">
       <h1>ConnectIQ STP Viewer</h1>
@@ -353,7 +368,7 @@ details[open] > summary .caret { transform: rotate(90deg); }
     </div>
     <button class="btn icon" id="themeBtn" type="button" aria-label="Theme"></button>
     <button class="btn unit" id="unitBtn" aria-label="Switch units">mm</button>
-    <button class="btn primary" id="openBtn" aria-label="Open STEP files">
+    <button class="btn primary" id="openBtn" aria-label="Open STEP or DXF files">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5h6l2 2h8v12z"/></svg>
       <span class="lbl">Open</span>
     </button>
@@ -420,7 +435,7 @@ details[open] > summary .caret { transform: rotate(90deg); }
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" aria-label="Parts">
   <header>
-    <h2>Parts</h2>
+    <h2 id="drawerTitle">Parts</h2>
     <button class="btn" id="closeDrawer" aria-label="Close parts list">Close</button>
   </header>
   <div class="tools">

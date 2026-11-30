@@ -1,0 +1,16 @@
+{
+  "name": "dxf-bundle",
+  "private": true,
+  "description": "Builds site/vendor/dxf/ (dxf-viewer for the STEP viewer page). See README.md.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "dxf-viewer": "1.0.51",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "dejavu-fonts-ttf": "2.37.3",
+    "esbuild": "^0.28.2"
+  }
+}

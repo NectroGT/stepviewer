@@ -8,10 +8,10 @@ const fs = require("node:fs/promises");
 
 const SITE = app.isPackaged ? path.join(process.resourcesPath, "site") : path.join(__dirname, "..", "site");
 const ORIGIN = "app://viewer";
-const MODEL = /\.(stp|step|igs|iges|brep|brp|stl|obj|3mf|gltf|glb)$/i;
+const MODEL = /\.(stp|step|igs|iges|brep|brp|stl|obj|3mf|gltf|glb|dxf)$/i;
 const TYPES = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
-  ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json",
+  ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ttf": "font/ttf", ".json": "application/json",
   ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8",
 };
 
@@ -55,10 +55,11 @@ async function chooseFiles() {
     title: "Open STEP files",
     properties: ["openFile", "multiSelections"],
     filters: [
-      { name: "3D models (STEP, IGES, BREP, STL, OBJ, 3MF, glTF)",
-        extensions: ["stp", "step", "igs", "iges", "brep", "brp", "stl", "obj", "3mf", "gltf", "glb"] },
+      { name: "CAD files (STEP, IGES, BREP, STL, OBJ, 3MF, glTF, DXF)",
+        extensions: ["stp", "step", "igs", "iges", "brep", "brp", "stl", "obj", "3mf", "gltf", "glb", "dxf"] },
       { name: "CAD models (STEP, IGES, BREP)", extensions: ["stp", "step", "igs", "iges", "brep", "brp"] },
       { name: "Meshes (STL, OBJ, 3MF, glTF)", extensions: ["stl", "obj", "3mf", "gltf", "glb"] },
+      { name: "Drawings (DXF)", extensions: ["dxf"] },
       { name: "All files", extensions: ["*"] },
     ],
   });

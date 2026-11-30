@@ -14,8 +14,9 @@ with a separate .bin file are not read: save as .glb.
 
 - Files you open are read and processed inside your browser. Nothing is uploaded.
 - Every script, font and file the page uses is served from this site. No CDNs, analytics or trackers.
-- The page sets a Content Security Policy (`connect-src 'self'`, `img-src 'self' data: blob:`), so the
-  browser refuses any attempt to send data to another server, even from tampered code.
+- The page sets a Content Security Policy (`connect-src 'self' blob:`, `img-src 'self' data: blob:`), so the
+  browser refuses any attempt to send data to another server, even from tampered code. (`blob:` lets the
+  DXF reader fetch an opened file from a blob: address, which only ever points at data already in the page.)
 - Files are read in a background worker so the page stays responsive. The worker is started in a way
   that makes it follow the same policy, so it can't connect anywhere else either.
 - The only things stored are your display settings (mm/in, light/dark, dimension lines on/off,
@@ -29,3 +30,16 @@ with a separate .bin file are not read: save as .glb.
 - `occt-import-js.js` / `.wasm`: [occt-import-js](https://github.com/kovacsv/occt-import-js) (Open CASCADE),
   LGPL-2.1 (`license.occt-import-js.txt`, `license.occt.txt`).
 - `fonts/`: IBM Plex, SIL Open Font License 1.1 (`fonts/OFL.txt`).
+- `vendor/dxf/dxf-viewer.js`, `vendor/dxf/dxf-worker.js`: [dxf-viewer](https://github.com/vagran/dxf-viewer)
+  1.0.51 (MPL-2.0, unmodified source at that link), bundled with three.js r186, opentype.js, earcut and
+  loglevel (MIT/ISC). Licences in `vendor/dxf/LICENSES.txt`. Built by `tools/dxf-bundle` (see its README);
+  loaded only when a DXF file is opened.
+- `vendor/dxf/DejaVuSans.ttf`: subset of DejaVu Sans, used for text in DXF drawings
+  (Bitstream Vera / DejaVu licence, `vendor/dxf/DejaVuSans.LICENSE`).
+
+## DXF drawings
+
+A `.dxf` opens as a 2D drawing in its own tab: pan and zoom, FIT, layers on and off in the drawer
+(Layers), and two taps measure the straight distance between them (points don't snap). Sizes are in
+mm or inches when the file sets `$INSUNITS`, otherwise in drawing units. ASCII DXF only; binary DXF
+and DWG are not supported. Compare and the 3D tools apply to STEP/IGES/BREP models only.

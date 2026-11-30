@@ -2,3 +2,4 @@
 __pycache__/
 desktop/node_modules/
 desktop/dist/
+tools/dxf-bundle/node_modules/

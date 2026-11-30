@@ -22,6 +22,7 @@
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   stage.prepend(renderer.domElement);
+  renderer.domElement.classList.add("c3d"); // hidden while a DXF drawing is shown (index.html)
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1e6);
   camera.up.set(0, 0, 1);
@@ -68,6 +69,7 @@
     markGroup.children.forEach((m) => m.material && m.material.color && m.material.color.copy(markColor));
     if (faceOverlay) faceOverlay.material.color.copy(accentColor);
     selected.forEach((m) => m.material.emissive.copy(accentColor));
+    docs.forEach((d) => d.dxf && d.viewer.SetClearColor(v("--viewport") || "#dde3e9"));
     requestRender();
   }
   new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -200,7 +202,7 @@
   }
   const visibleBox = (list) => { const b = new THREE.Box3(); list.forEach((m) => { if (m.visible) b.union(m.geometry.boundingBox); }); return b; };
   function enterCompare(b) {
-    if (!active || !b || b === active) return;
+    if (!active || !b || b === active || active.dxf || b.dxf) return; // 3D models only
     if (cut.on) setCut(false);
     if (stock.on) setStock(false);
     clearSelection(); clearMarks();
@@ -258,11 +260,19 @@
     if (cmp) exitCompare();
     lastActive = active;
     clearSelection(); clearMarks();
-    if (active) {
+    if (active && active.dxf) { active.el.hidden = true; active.tree.remove(); }
+    else if (active) {
       active.view = { pos: camera.position.clone(), target: controls.target.clone(), up: camera.up.clone(), near: camera.near, far: camera.far };
       scene.remove(active.group); active.tree.remove();
     }
-    active = doc; meshes = doc.meshes;
+    active = doc;
+    setDxfMode(!!doc.dxf);
+    if (doc.dxf) {
+      meshes = []; doc.el.hidden = false; $("tree").appendChild(doc.tree);
+      $("fileName").textContent = doc.name; dxfReadout(doc); renderTabs();
+      return;
+    }
+    meshes = doc.meshes;
     scene.add(doc.group);
     if (!doc.treeBuilt) { buildTree(doc.root, doc.tree); doc.treeBuilt = true; }
     $("tree").appendChild(doc.tree);
@@ -281,14 +291,16 @@
     if (cmp && (doc === active || doc === cmp.b)) exitCompare();
     if (active === doc) {
       clearSelection(); clearMarks();
-      scene.remove(doc.group); doc.tree.remove();
+      if (doc.dxf) doc.el.hidden = true; else scene.remove(doc.group);
+      doc.tree.remove();
       active = null; meshes = [];
     }
-    doc.meshes.forEach((m) => { m.geometry.dispose(); m.material.dispose(); m.children.forEach((c) => c.geometry.dispose()); });
+    if (doc.dxf) disposeDxf(doc);
+    else doc.meshes.forEach((m) => { m.geometry.dispose(); m.material.dispose(); m.children.forEach((c) => c.geometry.dispose()); });
     docs.splice(i, 1);
     if (!active) {
       if (docs.length) activate(docs[Math.min(i, docs.length - 1)]);
-      else { $("fileName").textContent = "No file"; showStart(); }
+      else { setDxfMode(false); $("fileName").textContent = "No file"; showStart(); }
     }
     renderTabs(); requestRender(); checkMemory(false);
   }
@@ -297,17 +309,17 @@
     el.hidden = docs.length < 2;
     const ab = (d) => (!cmp ? "" : d === active ? '<b class="ab">A</b>' : d === cmp.b ? '<b class="ab">B</b>' : "");
     el.innerHTML = docs.map((d, i) => `<span class="tab${d === active ? " on" : cmp && d === cmp.b ? " onb" : ""}"><button class="tn" type="button" role="tab" aria-selected="${d === active}" data-tab="${i}" title="${esc(d.name)}${d.mem ? ` · ${memText(d.mem)} of memory` : ""}">${ab(d)}${esc(d.name)}</button><button class="tx" type="button" data-close="${i}" aria-label="Close ${esc(d.name)}">×</button></span>`).join("")
-      + (docs.length >= 2 ? `<button class="cmp" type="button" data-compare aria-pressed="${!!cmp}">${cmp ? "End compare" : "Compare"}</button>` : "");
+      + (docs.filter((d) => !d.dxf).length >= 2 && active && !active.dxf ? `<button class="cmp" type="button" data-compare aria-pressed="${!!cmp}">${cmp ? "End compare" : "Compare"}</button>` : "");
     const on = el.querySelector(".on"); if (on && !el.hidden) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   $("tabs").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tab]"), x = e.target.closest("[data-close]"), c = e.target.closest("[data-compare]");
     if (c) {
       if (cmp) exitCompare();
-      else enterCompare(lastActive && lastActive !== active && docs.includes(lastActive) ? lastActive : docs.find((d) => d !== active));
+      else enterCompare(lastActive && lastActive !== active && !lastActive.dxf && docs.includes(lastActive) ? lastActive : docs.find((d) => d !== active && !d.dxf));
     } else if (t) {
       const d = docs[+t.dataset.tab];
-      if (!cmp) activate(d);
+      if (!cmp || d.dxf) activate(d); // a drawing ends compare
       else if (d !== active && d !== cmp.b) enterCompare(d); // while comparing, a third tab replaces B
     } else if (x) closeDoc(docs[+x.dataset.close]);
   });
@@ -413,6 +425,7 @@
   };
   document.querySelectorAll(".views button").forEach((b) => b.addEventListener("click", () => {
     const v = b.dataset.view;
+    if (active && active.dxf) { if (v === "fit") dxfFit(active); return; } // only FIT is shown for drawings
     if (v === "dims") {
       dimsOn = !dimsOn; store.set("dims", dimsOn ? "1" : "0");
       b.setAttribute("aria-pressed", String(dimsOn)); requestRender();
@@ -959,7 +972,7 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   readout.addEventListener("click", (e) => {
     if (e.target.closest("[data-more]")) { detailsOpen = !detailsOpen; store.set("details", detailsOpen ? "1" : "0"); syncDetails(); return; }
-    if (e.target.closest("[data-clear]")) { if (cmp) { exitCompare(); return; } clearSelection(); clearMarks(); showHint(); }
+    if (e.target.closest("[data-clear]")) { if (active && active.dxf) { setDxfPicks(active, []); return; } if (cmp) { exitCompare(); return; } clearSelection(); clearMarks(); showHint(); }
     const tw = e.target.closest("[data-twins]");
     if (tw) {
       const m = meshes[+tw.dataset.twins], ids = twinsOf(m).map((x) => x.userData.index);
@@ -1110,7 +1123,8 @@
   });
   // re-draw whatever the panel is showing (after a unit or material change)
   function refreshReadout() {
-    if (cmp) compareReadout();
+    if (active && active.dxf) dxfReadout(active);
+    else if (cmp) compareReadout();
     else if (mode === "dist" && picks.length) distReadout();
     else if (selectedGroup) groupReadout(selectedGroup);
     else if (selected.length) partReadout(selected[0]);
@@ -1292,6 +1306,7 @@
     syncChecks(); requestRender();
   }
   $("tree").addEventListener("click", (e) => {
+    if (active && active.dxf) { layerClick(e); return; }
     const row = e.target.closest(".row"); if (!row) return;
     const ids = row.dataset.ids.split(",").map(Number);
     if (e.target.matches("input")) { e.stopPropagation(); setVisible(ids, e.target.checked); return; }
@@ -1313,8 +1328,14 @@
       selectMesh(m); partReadout(m);
     }
   });
-  $("showAll").addEventListener("click", () => { setVisible(meshes.map((_, i) => i), true); frame(); });
-  $("hideAll").addEventListener("click", () => setVisible(meshes.map((_, i) => i), false));
+  $("showAll").addEventListener("click", () => {
+    if (active && active.dxf) { showLayers(active, () => true); dxfFit(active); return; }
+    setVisible(meshes.map((_, i) => i), true); frame();
+  });
+  $("hideAll").addEventListener("click", () => {
+    if (active && active.dxf) { showLayers(active, () => false); return; }
+    setVisible(meshes.map((_, i) => i), false);
+  });
   // Show the selected part's row in the parts list: open the folded lists it sits in and
   // scroll it to the middle. Used when the part was picked outside the list (3D view, links).
   const drawerOpen = () => $("drawer").classList.contains("open");
@@ -1374,6 +1395,7 @@
     });
   }
   function cancelLoad() {
+    if (dxfJob) { const j = dxfJob; dxfJob = null; j.reject(Object.assign(new Error("Cancelled"), { cancelled: true })); return true; }
     if (!job) return false;
     const j = job; job = null;
     enginePromise = null; j.w.terminate(); engine().catch(() => {});
@@ -1385,9 +1407,155 @@
   function done() { overlay.hidden = true; }
   const nextPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
+  // ---------- DXF drawings ----------
+  // A .dxf opens as a 2D drawing in its own tab, drawn by dxf-viewer (vendor/dxf/, built by
+  // tools/dxf-bundle), which is only loaded once the first DXF is opened. Like the CAD engine it
+  // reads the file in a worker started from a blob: URL, so the worker follows this page's CSP.
+  // Each drawing has its own canvas over the 3D one. The drawer lists its layers, FIT fits the
+  // drawing, and two taps measure the straight distance between them.
+  // $INSUNITS codes -> [name, mm per unit]. Not set (0) or unusual: sizes stay in drawing units.
+  const DXF_UNITS = { 1: ["in", 25.4], 2: ["ft", 304.8], 4: ["mm", 1], 5: ["cm", 10], 6: ["m", 1000], 8: ["µin", 25.4e-6], 9: ["mil", 0.0254], 10: ["yd", 914.4], 13: ["µm", 0.001], 14: ["dm", 100] };
+  let dxfLib = null, dxfWorkerUrl = null, dxfJob = null;
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const s = document.createElement("script"); s.src = src;
+    s.onload = resolve; s.onerror = () => { s.remove(); reject(new Error(`${src} didn't load.`)); };
+    document.head.append(s);
+  });
+  function dxfReady() {
+    dxfLib ||= loadScript("vendor/dxf/dxf-viewer.js").then(() => window.DxfLib).catch((err) => { dxfLib = null; throw err; });
+    dxfWorkerUrl ||= fetch("vendor/dxf/dxf-worker.js").then((r) => { if (!r.ok) throw new Error(`dxf-worker.js: HTTP ${r.status}`); return r.text(); })
+      .then((src) => URL.createObjectURL(new Blob([src], { type: "text/javascript" })))
+      .catch((err) => { dxfWorkerUrl = null; throw err; });
+    return Promise.all([dxfLib, dxfWorkerUrl]);
+  }
+  const viewportColor = () => getComputedStyle(document.documentElement).getPropertyValue("--viewport").trim() || "#dde3e9";
+
+  async function openDxf(file) {
+    // The header sits at the top of the file; its $INSUNITS says what one drawing unit is.
+    const head = await file.slice(0, 256 * 1024).text();
+    if (head.startsWith("AutoCAD Binary DXF")) throw new Error("This is a binary DXF, which can't be read here. Save it as an ASCII DXF and open that.");
+    const um = /\$INSUNITS\s*\r?\n\s*70\s*\r?\n\s*(\d+)/.exec(head);
+    const [{ DxfViewer, Color }, workerUrl] = await dxfReady();
+    // Shown (under the loading card) while it loads, so the drawing is fitted to the real view size.
+    // dxf-viewer restyles the element it is given (position: relative), so it gets an inner one
+    const el = document.createElement("div"); el.className = "dxfview";
+    const host = document.createElement("div"); host.className = "dxfhost"; el.append(host);
+    renderer.domElement.after(el);
+    const viewer = new DxfViewer(host, { autoResize: true, clearColor: new Color(viewportColor()), colorCorrection: true });
+    const doc = { dxf: true, name: file.name, size: file.size, el, viewer, units: (um && DXF_UNITS[+um[1]]) || null,
+      tree: document.createElement("div"), layers: [], picks: [], notes: [],
+      mem: file.size * 4 }; // rough: the drawing's geometry kept by the page and on the graphics chip
+    viewer.Subscribe("message", (e) => { if (e.detail && e.detail.level !== "info") doc.notes.push(e.detail.message); });
+    const url = URL.createObjectURL(file);
+    try {
+      const cancelled = new Promise((_, reject) => { dxfJob = { reject }; });
+      await Promise.race([cancelled, viewer.Load({
+        url, fonts: [new URL("vendor/dxf/DejaVuSans.ttf", BASE).href], // absolute: the worker runs from a blob: URL
+        workerFactory: () => new Worker(workerUrl),
+      })]);
+      if (!viewer.GetBounds()) throw Object.assign(new Error("The file opened but has no drawing in it."), { friendly: true });
+    } catch (err) {
+      disposeDxf(doc);
+      if (err && (err.cancelled || err.friendly)) throw err;
+      throw new Error(`The drawing couldn't be read (${String((err && err.message) || err).replace(/^Error:\s*/, "")}).`);
+    } finally { dxfJob = null; URL.revokeObjectURL(url); }
+    el.hidden = true;
+    buildLayers(doc);
+    doc.marks = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    doc.marks.setAttribute("class", "dxfmarks"); doc.marks.setAttribute("aria-hidden", "true");
+    el.append(doc.marks);
+    viewer.Subscribe("viewChanged", () => drawDxfMarks(doc));
+    viewer.Subscribe("resized", () => drawDxfMarks(doc));
+    // a short tap (not a drag or pinch) places a measuring point
+    const cv = viewer.GetCanvas(); let down = null;
+    cv.addEventListener("pointerdown", (e) => { down = down ? { multi: true } : { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; });
+    cv.addEventListener("pointerup", (e) => {
+      const d = down; down = null;
+      if (!d || d.multi || d.id !== e.pointerId) return;
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8 && performance.now() - d.t < 400) {
+        const r = cv.getBoundingClientRect(), p = viewer.CanvasToSceneCoord(e.clientX - r.left, e.clientY - r.top);
+        setDxfPicks(doc, doc.picks.length >= 2 ? [p] : [...doc.picks, p]);
+      }
+    });
+    cv.addEventListener("pointercancel", () => { down = null; });
+    return doc;
+  }
+  function disposeDxf(doc) {
+    const r = doc.viewer.HasRenderer() ? doc.viewer.GetRenderer() : null;
+    try { doc.viewer.Destroy(); } catch (err) { console.warn(err); }
+    if (r) r.forceContextLoss(); // give the WebGL context back now; browsers allow only a few
+    doc.el.remove();
+  }
+  function setDxfMode(on) {
+    document.body.classList.toggle("dxf", on); // on <body>: the drawer sits outside .app
+    $("drawerTitle").textContent = $("partsLbl").textContent = on ? "Layers" : "Parts";
+    $("partsBtn").setAttribute("aria-label", on ? "Show layers list" : "Show parts list");
+  }
+  function dxfFit(doc) {
+    const b = doc.viewer.GetBounds(), o = doc.viewer.GetOrigin(); if (!b) return;
+    doc.viewer.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);
+    drawDxfMarks(doc); // FitView doesn't send viewChanged
+  }
+
+  // layers, in the drawer
+  function buildLayers(doc) {
+    doc.layers = doc.viewer.GetLayers(true).sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { numeric: true }));
+    doc.tree.innerHTML = !doc.layers.length ? `<div class="hint" style="padding: 12px 14px">This drawing has no layers.</div>`
+      : doc.layers.map((l) => `<div class="row" style="padding-left: 8px" data-layer="${esc(l.name)}"><span class="caret"></span><input type="checkbox"${l.visible ? " checked" : ""} aria-label="Show layer ${esc(l.displayName)}"><span class="sw" style="background: #${l.color.toString(16).padStart(6, "0")}"></span><span class="nm">${esc(l.displayName)}</span><button type="button" data-only>Only</button></div>`).join("");
+  }
+  function showLayers(doc, test) {
+    doc.tree.querySelectorAll("[data-layer]").forEach((row) => {
+      const on = test(row.dataset.layer);
+      row.querySelector("input").checked = on; doc.viewer.ShowLayer(row.dataset.layer, on);
+    });
+  }
+  function layerClick(e) {
+    const row = e.target.closest("[data-layer]"); if (!row) return;
+    const name = row.dataset.layer, cb = row.querySelector("input");
+    if (e.target.closest("[data-only]")) { showLayers(active, (n) => n === name); closeDrawer(); return; }
+    if (e.target !== cb) cb.checked = !cb.checked; // tapping the row toggles it too
+    active.viewer.ShowLayer(name, cb.checked);
+  }
+
+  // measuring: points are kept in scene coordinates; GetOrigin() turns them into drawing coordinates
+  function setDxfPicks(doc, picks) { doc.picks = picks; drawDxfMarks(doc); dxfReadout(doc); }
+  function drawDxfMarks(doc) {
+    if (!doc.marks) return;
+    const q = doc.picks.map((p) => doc.viewer.SceneToCanvasCoord(p.x, p.y)), f = (v) => v.toFixed(1);
+    doc.marks.innerHTML = (q.length === 2 ? `<line x1="${f(q[0].x)}" y1="${f(q[0].y)}" x2="${f(q[1].x)}" y2="${f(q[1].y)}"/>` : "")
+      + q.map((p) => `<circle cx="${f(p.x)}" cy="${f(p.y)}" r="5"/>`).join("");
+  }
+  // lengths: in mm/in (the unit button) when the file says its units, otherwise as drawing units
+  const dxfNum = (doc, v) => (doc.units ? num(v * doc.units[1]) : v.toFixed(3));
+  const dxfUnit = (doc) => (doc.units ? unit : "units");
+  const dxfLen = (doc, v) => `${dxfNum(doc, v)} <small>${dxfUnit(doc)}</small>`;
+  function dxfReadout(doc) {
+    const o = doc.viewer.GetOrigin(), at = (p) => `${dxfNum(doc, p.x + o.x)}, ${dxfNum(doc, p.y + o.y)}`;
+    const units = `<dt>Drawing units</dt><dd>${doc.units ? doc.units[0] : "not set in the file"}</dd>`;
+    if (doc.picks.length === 2) {
+      const [a, b] = doc.picks, dx = b.x - a.x, dy = b.y - a.y;
+      setReadout(`${head("Distance", doc.name)}
+        <div class="big">${dxfLen(doc, Math.hypot(dx, dy))}</div>
+        <dl class="kv"><dt>ΔX</dt><dd>${dxfNum(doc, Math.abs(dx))}</dd><dt>ΔY</dt><dd>${dxfNum(doc, Math.abs(dy))}</dd>
+        <dt>Angle</dt><dd>${((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(2)}°</dd>
+        <dt>From</dt><dd>${at(a)}</dd><dt>To</dt><dd>${at(b)}</dd>${units}</dl>`);
+    } else if (doc.picks.length === 1) {
+      setReadout(`${head("Distance", doc.name)}<div class="hint">Tap a second point. Points don't snap, so zoom in for accuracy.</div>
+        <dl class="kv"><dt>Point</dt><dd>${at(doc.picks[0])}</dd>${units}</dl>`);
+    } else {
+      const b = doc.viewer.GetBounds(), w = b.maxX - b.minX, h = b.maxY - b.minY;
+      setReadout(`${head("Drawing", doc.name)}
+        <div class="big">${dxfNum(doc, w)} × ${dxfNum(doc, h)} <small>${dxfUnit(doc)}</small></div>
+        <div class="hint">Tap two points to measure between them. Drag to pan, pinch or scroll to zoom.</div>
+        <dl class="kv"><dt>Extents</dt><dd>${dxfNum(doc, b.minX)}, ${dxfNum(doc, b.minY)} to ${dxfNum(doc, b.maxX)}, ${dxfNum(doc, b.maxY)}</dd>
+        <dt>Layers</dt><dd>${doc.layers.length}</dd>${units}
+        ${doc.notes.map((n) => `<dt>Note</dt><dd>${esc(n)}</dd>`).join("")}</dl>`);
+    }
+  }
+
   // Files are read one after another; each one that opens becomes a tab. Cancel stops the
   // rest of the batch and keeps the files already opened.
-  const EXTS = ["stp", "step", "igs", "iges", "brep", "brp", ...MeshFiles.EXTS];   // meshes: mesh.js
+  const EXTS = ["stp", "step", "igs", "iges", "brep", "brp", ...MeshFiles.EXTS, "dxf"];   // meshes: mesh.js, drawings: openDxf()
   const PARAMS = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.0008, angularDeflection: 0.35 };
   let loadSeq = 0, batch = null;
   async function loadFiles(files) {
@@ -1401,12 +1569,18 @@
       const already = docs.find((d) => d.name === f.name && d.size === f.size);
       if (already) { opened.push(already); continue; }
       if (!EXTS.includes(ext)) {
-        failed.push({ name: f.name, title: `${esc(f.name)} isn't a file this viewer opens.`, detail: "Pick a STEP file (.stp, .step). IGES and BREP work too, and meshes: STL, OBJ, 3MF, glTF / GLB.", short: "not a model file" });
+        failed.push({ name: f.name, title: `${esc(f.name)} isn't a file this viewer opens.`, detail: "Pick a STEP file (.stp, .step). IGES and BREP work too, meshes (STL, OBJ, 3MF, glTF / GLB) and DXF drawings.", short: "not a model or drawing file" });
         continue;
       }
       busy(`<div class="spin"></div><div>Reading ${n > 1 ? `${k + 1} of ${n}: ` : ""}<b>${esc(f.name)}</b>…</div><div class="hint">${(f.size / 1048576).toFixed(1)} MB. Large assemblies can take a minute on a phone.</div><button class="btn" type="button" data-cancel>Cancel</button>`);
       await nextPaint();
       try {
+        if (ext === "dxf") {
+          const doc = await openDxf(f);
+          if (my !== loadSeq) { disposeDxf(doc); return; }
+          docs.push(doc); opened.push(doc);
+          continue;
+        }
         const buf = await f.arrayBuffer();
         if (b.cancelled) break;
         let res;
@@ -1446,7 +1620,7 @@
     setReadout("");
     busy(`<img class="start-icon" src="icons/logo-160.png" alt="" width="80" height="80">
       <h2 class="start-title">Open a STEP file</h2>
-      <div class="hint">Choose one or more .stp or .step files from your phone. Each opens in its own tab. IGES and BREP work too, and meshes (STL, OBJ, 3MF, glTF).</div>
+      <div class="hint">Choose one or more .stp or .step files from your phone. Each opens in its own tab. IGES and BREP work too, meshes (STL, OBJ, 3MF, glTF) and DXF drawings.</div>
       <button class="btn primary start-btn" type="button" data-open>Choose files</button>`);
   }
 
@@ -1493,6 +1667,7 @@
     if (controls.update()) dirty = true;
     if (!dirty) return;
     dirty = false;
+    if (active && active.dxf) return; // drawings draw themselves (dxf-viewer)
     const s = camera.position.distanceTo(controls.target) * 0.006;
     markGroup.children.forEach((m) => { if (m.userData.dot) m.scale.setScalar(s); });
     if (cmp) renderCompare();
