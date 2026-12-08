@@ -1408,6 +1408,7 @@
   }
   function cancelLoad() {
     if (dxfJob) { const j = dxfJob; dxfJob = null; j.reject(Object.assign(new Error("Cancelled"), { cancelled: true })); return true; }
+    if (nxJob) { const j = nxJob; nxJob = null; j.reject(Object.assign(new Error("Cancelled"), { cancelled: true })); return true; }
     if (!job) return false;
     const j = job; job = null;
     enginePromise = null; j.w.terminate(); engine().catch(() => {});
@@ -1418,6 +1419,65 @@
   function busy(text) { $("overlayText").innerHTML = text; overlay.hidden = false; }
   function done() { overlay.hidden = true; }
   const nextPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  // ---------- Siemens NX parts (.prt) ----------
+  // An NX part is turned into STEP on this device, then read like any STEP file. The browser uses
+  // vendor/nx/nx2step.wasm (cadmpeg's NX reader and STEP writer, built by tools/nx-bundle) in a
+  // worker, loaded with the first .prt; the desktop app converts with its own copy of cadmpeg.
+  // Creo parts share the extension but can't be read.
+  let nxWorkerUrl = null, nxWorker = null, nxJob = null;
+  async function convertPrt(buf, file, of) {
+    const card = (what, hint) => busy(`<div class="spin"></div><div>${what} ${of}<b>${esc(file.name)}</b>…</div><div class="hint">${hint}</div><button class="btn" type="button" data-cancel>Cancel</button>`);
+    const converting = () => card("Converting NX part", `${(file.size / 1048576).toFixed(1)} MB. The part is turned into STEP on this device first.`);
+    const cancelled = new Promise((_, reject) => { nxJob = { reject }; });
+    cancelled.catch(() => {});
+    let r;
+    if (window.desktop && window.desktop.convertPrt) {
+      // the desktop app runs its own cadmpeg (desktop/main.js); its messages are already complete
+      converting();
+      try { r = await Promise.race([cancelled, window.desktop.convertPrt(buf, file.name)]); } finally { nxJob = null; }
+      if (r.error) throw new Error(r.error);
+      return { step: r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength), incomplete: !!r.incomplete };
+    }
+    // in the browser: nx2step.wasm in a worker
+    {
+      if (!nxWorker) card("Loading the NX converter for", "About 6 MB, downloaded once. Your part stays on this device.");
+      nxWorkerUrl ||= fetch("vendor/nx/nx-worker.js").then((x) => { if (!x.ok) throw new Error(`nx-worker.js: HTTP ${x.status}`); return x.text(); })
+        .then((t) => URL.createObjectURL(new Blob([t], { type: "text/javascript" })))
+        .catch((err) => { nxWorkerUrl = null; throw err; });
+      nxWorker ||= new Worker(await nxWorkerUrl);
+      const w = nxWorker;
+      if (w.ready) converting();
+      try {
+        r = await new Promise((resolve, reject) => {
+          cancelled.catch(reject);
+          w.onmessage = (e) => { if (e.data.stage === "converting") converting(); else resolve(e.data); };
+          w.onerror = (e) => { e.preventDefault(); reject(new Error("The NX converter stopped. The part may be too large for this device.")); };
+          w.postMessage({ wasm: new URL("vendor/nx/nx2step.wasm", BASE).href, buf }, [buf]); // absolute: the worker runs from a blob: URL
+        });
+        w.ready = true;
+      } catch (err) {
+        w.terminate(); if (nxWorker === w) nxWorker = null; // a cancelled or crashed conversion: start fresh next time
+        throw err;
+      } finally { nxJob = null; }
+      if (r.error && !r.notNx) { w.terminate(); if (nxWorker === w) nxWorker = null; } // memory of a failed run goes with it
+      if (r.step) r.step = nameStepPart(r.step, file.name);
+    }
+    if (r.error) throw new Error(r.notNx || /Creo/.test(r.error)
+      ? `${r.error.replace(/\.?$/, ".")} Only Siemens NX parts can be opened; export other parts as STEP and open that.`
+      : `The NX part couldn't be converted (${r.error.replace(/\.$/, "")}). Export it from NX as STEP and open that.`);
+    return { step: r.step, incomplete: !!r.incomplete };
+  }
+  // cadmpeg names the part "cadmpeg_model"; use the file name (a STEP string: ASCII, ' doubled)
+  function nameStepPart(buf, fileName) {
+    const label = fileName.replace(/\.prt$/i, "").replace(/[^\x20-\x7e]/g, "_").replace(/'/g, "''").slice(0, 200);
+    const u8 = new Uint8Array(buf);
+    let text = ""; for (let i = 0; i < u8.length; i += 65536) text += String.fromCharCode.apply(null, u8.subarray(i, i + 65536));
+    text = text.replaceAll("'cadmpeg_model'", `'${label}'`);
+    const out = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 255;
+    return out.buffer;
+  }
 
   // ---------- DXF drawings ----------
   // A .dxf opens as a 2D drawing in its own tab, drawn by dxf-viewer (vendor/dxf/, built by
@@ -1685,10 +1745,8 @@
 
   // Files are read one after another; each one that opens becomes a tab. Cancel stops the
   // rest of the batch and keeps the files already opened.
-  // Siemens NX .prt: only the desktop app can open these. It converts them to STEP with cadmpeg
-  // (desktop/main.js) and the STEP then opens like any other.
-  const PRT = !!(window.desktop && window.desktop.convertPrt);
-  const EXTS = ["stp", "step", "igs", "iges", "brep", "brp", ...MeshFiles.EXTS, "dxf", ...(PRT ? ["prt"] : [])];   // meshes: mesh.js, drawings: openDxf()
+  // Siemens NX .prt files are converted to STEP first (convertPrt, NX parts section), then open like any other.
+  const EXTS = ["stp", "step", "igs", "iges", "brep", "brp", ...MeshFiles.EXTS, "dxf", "prt"];   // meshes: mesh.js, drawings: openDxf()
   const PARAMS = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.0008, angularDeflection: 0.35 };
   let loadSeq = 0, batch = null;
   async function loadFiles(files) {
@@ -1701,10 +1759,6 @@
       const f = files[k], ext = f.name.toLowerCase().split(".").pop();
       const already = docs.find((d) => d.name === f.name && d.size === f.size);
       if (already) { opened.push(already); continue; }
-      if (ext === "prt" && !PRT) {
-        failed.push({ name: f.name, title: `${esc(f.name)} is a native CAD part (.prt).`, detail: "Siemens NX parts open in the ConnectIQ desktop app for Windows. In the browser, export the part from NX (or Creo) as STEP and open that.", short: "NX parts open in the desktop app" });
-        continue;
-      }
       if (!EXTS.includes(ext)) {
         failed.push({ name: f.name, title: `${esc(f.name)} isn't a file this viewer opens.`, detail: "Pick a STEP file (.stp, .step). IGES and BREP work too, meshes (STL, OBJ, 3MF, glTF / GLB) and DXF drawings.", short: "not a model or drawing file" });
         continue;
@@ -1721,14 +1775,10 @@
         let buf = await f.arrayBuffer(), pext = ext, incomplete = false;
         if (b.cancelled) break;
         if (ext === "prt") {
-          busy(`<div class="spin"></div><div>Converting NX part ${n > 1 ? `${k + 1} of ${n}: ` : ""}<b>${esc(f.name)}</b>…</div><div class="hint">${(f.size / 1048576).toFixed(1)} MB. The part is turned into STEP on this computer first.</div>`);
-          const r = await window.desktop.convertPrt(buf, f.name);
+          const r = await convertPrt(buf, f, n > 1 ? `${k + 1} of ${n}: ` : "");
           if (my !== loadSeq) return;
           if (b.cancelled) break;
-          if (r.error) throw new Error(r.error);
-          const u = r.data;
-          buf = u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
-          pext = "step"; incomplete = !!r.incomplete;
+          buf = r.step; pext = "step"; incomplete = r.incomplete;
           busy(`<div class="spin"></div><div>Reading ${n > 1 ? `${k + 1} of ${n}: ` : ""}<b>${esc(f.name)}</b>…</div><button class="btn" type="button" data-cancel>Cancel</button>`);
         }
         let res;
@@ -1772,7 +1822,7 @@
       <h2 class="start-title">Open a model or drawing</h2>
       <div class="hint">Choose one or more files. Each opens in its own tab.</div>
       <dl class="formats">
-        <dt>CAD models</dt><dd>STEP, IGES, BREP${PRT ? ", Siemens NX PRT" : ""}</dd>
+        <dt>CAD models</dt><dd>STEP, IGES, BREP, Siemens NX PRT</dd>
         <dt>Meshes</dt><dd>STL, OBJ, 3MF, glTF / GLB</dd>
         <dt>Drawings</dt><dd>DXF (2D and 3D)</dd>
       </dl>

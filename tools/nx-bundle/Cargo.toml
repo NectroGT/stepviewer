@@ -1,0 +1,24 @@
+# Builds site/vendor/nx/nx2step.wasm: Siemens NX .prt -> STEP in the browser.
+# The cadmpeg source is downloaded next to this file by build.mjs (see README.md).
+[package]
+name = "nx2step"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cadmpeg-core = { path = "cadmpeg-0.7.0/crates/cadmpeg-core" }
+cadmpeg-ir = { path = "cadmpeg-0.7.0/crates/cadmpeg-ir" }
+cadmpeg-codec-nx = { path = "cadmpeg-0.7.0/crates/cadmpeg-codec-nx" }
+cadmpeg-codec-step = { path = "cadmpeg-0.7.0/crates/cadmpeg-codec-step" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

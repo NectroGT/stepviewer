@@ -1,6 +1,6 @@
 # ConnectIQ STP Viewer
 
-A phone-friendly web page for opening STEP (also IGES/BREP) files, browsing the part tree, and
+A phone-friendly web page for opening STEP (also IGES/BREP and Siemens NX .prt) files, browsing the part tree, and
 measuring part sizes, hole diameters and distances.
 
 It also opens meshes: STL (binary and text), OBJ, 3MF and glTF / GLB (`mesh.js`). A mesh is only triangles, so
@@ -36,6 +36,9 @@ with a separate .bin file are not read: save as .glb.
   loaded only when a DXF file is opened.
 - `vendor/dxf/DejaVuSans.ttf`: subset of DejaVu Sans, used for text in DXF drawings
   (Bitstream Vera / DejaVu licence, `vendor/dxf/DejaVuSans.LICENSE`).
+- `vendor/nx/nx2step.wasm`: [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.7.0 (its NX reader and STEP
+  writer), Apache-2.0 (`vendor/nx/LICENSE-cadmpeg.txt`), compiled to WebAssembly unmodified with a small
+  wrapper by `tools/nx-bundle` (see its README); loaded only when a .prt file is opened.
 
 ## DXF drawings
 
@@ -50,3 +53,15 @@ DIM work as for models, the drawer lists layers, and two taps measure point to p
 ends. Lines, 3D faces, polylines (also polyface meshes), circles, arcs, ellipses, splines and block
 inserts are drawn; text, hatches, solids and polygon meshes are listed under "Not drawn". Sizes are in
 mm, converted from the file's `$INSUNITS`; with no units set, one drawing unit is read as 1 mm.
+
+## Siemens NX parts (.prt)
+
+A `.prt` from Siemens NX is converted to STEP in the browser, then opens like any STEP file under its own
+name. The converter (`vendor/nx/nx-worker.js` running `vendor/nx/nx2step.wasm`, about 28 MB, sent
+compressed at about 6 MB) is downloaded the first time a `.prt` is opened and kept by the browser; the part
+itself never leaves the device. A typical part takes a few seconds.
+
+Only the solid geometry comes across: no colours, assembly placement, PMI or feature history. cadmpeg's NX
+support is young; when it reports parts of the model it couldn't rebuild, the viewer says the model may be
+missing faces, so check against a STEP export from NX before trusting measurements. PTC Creo also uses
+`.prt`; Creo parts are recognised and refused with a message asking for a STEP export.

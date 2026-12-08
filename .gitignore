@@ -4,3 +4,5 @@ desktop/node_modules/
 desktop/dist/
 desktop/cadmpeg/
 tools/dxf-bundle/node_modules/
+tools/nx-bundle/cadmpeg-*/
+tools/nx-bundle/target/
