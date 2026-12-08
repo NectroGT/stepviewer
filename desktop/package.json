@@ -7,7 +7,8 @@
   "main": "main.js",
   "scripts": {
     "start": "node start.js",
-    "dist": "electron-builder --win nsis"
+    "fetch-cadmpeg": "node fetch-cadmpeg.js",
+    "dist": "node fetch-cadmpeg.js && electron-builder --win nsis"
   },
   "build": {
     "appId": "com.pocketstepviewer.app",
@@ -21,6 +22,17 @@
       {
         "from": "../site",
         "to": "site"
+      },
+      {
+        "from": "cadmpeg",
+        "to": "cadmpeg",
+        "filter": [
+          "cadmpeg.exe",
+          "LICENSE",
+          "LICENSE-docs",
+          "README.md",
+          "VERSION"
+        ]
       }
     ],
     "directories": {

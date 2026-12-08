@@ -1685,7 +1685,10 @@
 
   // Files are read one after another; each one that opens becomes a tab. Cancel stops the
   // rest of the batch and keeps the files already opened.
-  const EXTS = ["stp", "step", "igs", "iges", "brep", "brp", ...MeshFiles.EXTS, "dxf"];   // meshes: mesh.js, drawings: openDxf()
+  // Siemens NX .prt: only the desktop app can open these. It converts them to STEP with cadmpeg
+  // (desktop/main.js) and the STEP then opens like any other.
+  const PRT = !!(window.desktop && window.desktop.convertPrt);
+  const EXTS = ["stp", "step", "igs", "iges", "brep", "brp", ...MeshFiles.EXTS, "dxf", ...(PRT ? ["prt"] : [])];   // meshes: mesh.js, drawings: openDxf()
   const PARAMS = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.0008, angularDeflection: 0.35 };
   let loadSeq = 0, batch = null;
   async function loadFiles(files) {
@@ -1693,11 +1696,15 @@
     if (batch) batch.cancelled = true;
     cancelLoad(); // new files replace a batch still being read
     const my = ++loadSeq, b = (batch = { cancelled: false });
-    const opened = [], failed = [], n = files.length;
+    const opened = [], failed = [], partial = [], n = files.length;
     for (let k = 0; k < n && !b.cancelled; k++) {
       const f = files[k], ext = f.name.toLowerCase().split(".").pop();
       const already = docs.find((d) => d.name === f.name && d.size === f.size);
       if (already) { opened.push(already); continue; }
+      if (ext === "prt" && !PRT) {
+        failed.push({ name: f.name, title: `${esc(f.name)} is a native CAD part (.prt).`, detail: "Siemens NX parts open in the ConnectIQ desktop app for Windows. In the browser, export the part from NX (or Creo) as STEP and open that.", short: "NX parts open in the desktop app" });
+        continue;
+      }
       if (!EXTS.includes(ext)) {
         failed.push({ name: f.name, title: `${esc(f.name)} isn't a file this viewer opens.`, detail: "Pick a STEP file (.stp, .step). IGES and BREP work too, meshes (STL, OBJ, 3MF, glTF / GLB) and DXF drawings.", short: "not a model or drawing file" });
         continue;
@@ -1711,16 +1718,28 @@
           docs.push(doc); opened.push(doc);
           continue;
         }
-        const buf = await f.arrayBuffer();
+        let buf = await f.arrayBuffer(), pext = ext, incomplete = false;
         if (b.cancelled) break;
+        if (ext === "prt") {
+          busy(`<div class="spin"></div><div>Converting NX part ${n > 1 ? `${k + 1} of ${n}: ` : ""}<b>${esc(f.name)}</b>…</div><div class="hint">${(f.size / 1048576).toFixed(1)} MB. The part is turned into STEP on this computer first.</div>`);
+          const r = await window.desktop.convertPrt(buf, f.name);
+          if (my !== loadSeq) return;
+          if (b.cancelled) break;
+          if (r.error) throw new Error(r.error);
+          const u = r.data;
+          buf = u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+          pext = "step"; incomplete = !!r.incomplete;
+          busy(`<div class="spin"></div><div>Reading ${n > 1 ? `${k + 1} of ${n}: ` : ""}<b>${esc(f.name)}</b>…</div><button class="btn" type="button" data-cancel>Cancel</button>`);
+        }
         let res;
-        try { res = await parse(ext, buf, PARAMS); } catch (err) { if (!err.cancelled) freshEngine(); throw err; }
+        try { res = await parse(pext, buf, PARAMS); } catch (err) { if (!err.cancelled) freshEngine(); throw err; }
         if (my !== loadSeq) return;
         freshEngine();
         if (!res || !res.success || !res.meshes.length) throw new Error(MeshFiles.EXTS.includes(ext) ? "The file opened but has no triangles in it." : "The file opened but has no solid geometry in it.");
         const doc = buildDoc(res, f);
         if (cut.on) cutDoc(doc, true);
         docs.push(doc); opened.push(doc);
+        if (incomplete) partial.push(f.name);
       } catch (err) {
         if (my !== loadSeq) return;
         if (err && err.cancelled) break;
@@ -1736,6 +1755,7 @@
     renderTabs();
     if (failed.length === 1) busy(`<div class="err">${failed[0].title}</div><div class="hint">${failed[0].detail}</div><button class="btn" data-dismiss>OK</button>`);
     else if (failed.length) busy(`<div class="err">Couldn't open ${failed.length} files.</div><div class="hint">${failed.map((x) => `<b>${esc(x.name)}</b>: ${x.short}`).join("<br>")}</div><button class="btn" data-dismiss>OK</button>`);
+    else if (partial.length) busy(`<div class="err">${partial.map(esc).join(", ")} opened, but may be missing faces.</div><div class="hint">The NX converter couldn't rebuild every part of ${partial.length > 1 ? "these models" : "this model"}. Check against a STEP export from NX before relying on measurements.</div><button class="btn" data-dismiss>OK</button>`);
     else if (docs.length) done();
     else showStart();
   }
@@ -1752,7 +1772,7 @@
       <h2 class="start-title">Open a model or drawing</h2>
       <div class="hint">Choose one or more files. Each opens in its own tab.</div>
       <dl class="formats">
-        <dt>CAD models</dt><dd>STEP, IGES, BREP</dd>
+        <dt>CAD models</dt><dd>STEP, IGES, BREP${PRT ? ", Siemens NX PRT" : ""}</dd>
         <dt>Meshes</dt><dd>STL, OBJ, 3MF, glTF / GLB</dd>
         <dt>Drawings</dt><dd>DXF (2D and 3D)</dd>
       </dl>

@@ -4,11 +4,14 @@
 // does on the web (its Content Security Policy, background worker and settings included).
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } = require("electron");
 const path = require("node:path");
+const os = require("node:os");
 const fs = require("node:fs/promises");
+const { existsSync } = require("node:fs");
+const { execFile } = require("node:child_process");
 
 const SITE = app.isPackaged ? path.join(process.resourcesPath, "site") : path.join(__dirname, "..", "site");
 const ORIGIN = "app://viewer";
-const MODEL = /\.(stp|step|igs|iges|brep|brp|stl|obj|3mf|gltf|glb|dxf)$/i;
+const MODEL = /\.(stp|step|igs|iges|brep|brp|stl|obj|3mf|gltf|glb|dxf|prt)$/i;
 const TYPES = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
   ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ttf": "font/ttf", ".json": "application/json",
@@ -55,9 +58,10 @@ async function chooseFiles() {
     title: "Open STEP files",
     properties: ["openFile", "multiSelections"],
     filters: [
-      { name: "CAD files (STEP, IGES, BREP, STL, OBJ, 3MF, glTF, DXF)",
-        extensions: ["stp", "step", "igs", "iges", "brep", "brp", "stl", "obj", "3mf", "gltf", "glb", "dxf"] },
+      { name: "CAD files (STEP, IGES, BREP, NX PRT, STL, OBJ, 3MF, glTF, DXF)",
+        extensions: ["stp", "step", "igs", "iges", "brep", "brp", "prt", "stl", "obj", "3mf", "gltf", "glb", "dxf"] },
       { name: "CAD models (STEP, IGES, BREP)", extensions: ["stp", "step", "igs", "iges", "brep", "brp"] },
+      { name: "Siemens NX parts (PRT)", extensions: ["prt"] },
       { name: "Meshes (STL, OBJ, 3MF, glTF)", extensions: ["stl", "obj", "3mf", "gltf", "glb"] },
       { name: "Drawings (DXF)", extensions: ["dxf"] },
       { name: "All files", extensions: ["*"] },
@@ -81,7 +85,7 @@ function menu() {
     { label: "Help", submenu: [
       { label: "About ConnectIQ STP Viewer", click: () => dialog.showMessageBox(win, {
         type: "info", title: "About", message: `ConnectIQ STP Viewer ${app.getVersion()}`,
-        detail: "Opens STEP, IGES and BREP files (and STL, OBJ, 3MF and glTF meshes) on this computer and measures parts.\nFiles are never uploaded.",
+        detail: "Opens STEP, IGES, BREP and Siemens NX .prt files (and STL, OBJ, 3MF and glTF meshes, and DXF drawings) on this computer and measures parts.\nFiles are never uploaded.\n\nNX parts are converted with cadmpeg (Apache-2.0).",
       }) },
     ] },
   ]);
@@ -113,6 +117,50 @@ ipcMain.on("viewer-ready", (e) => {
   if (!win || e.sender !== win.webContents) return;
   viewerReady = true;
   const p = pending; pending = []; openFiles(p);
+});
+
+// ---------- Siemens NX .prt -> STEP ----------
+// The page can't read NX parts itself, so it hands the file's bytes to the app, which converts
+// them with cadmpeg (fetched into desktop/cadmpeg by fetch-cadmpeg.js and shipped in the installer)
+// and gives back STEP bytes that the viewer opens like any STEP file. Everything stays on this PC.
+function cadmpegExe() {
+  const bundled = path.join(app.isPackaged ? process.resourcesPath : __dirname, "cadmpeg", "cadmpeg.exe");
+  return existsSync(bundled) ? bundled : "cadmpeg"; // from source without the download: try PATH
+}
+function runCadmpeg(args) {
+  return new Promise((resolve, reject) => {
+    execFile(cadmpegExe(), args, { windowsHide: true, timeout: 10 * 60 * 1000, maxBuffer: 256 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        const report = `${stdout || ""}\n${stderr || ""}`;
+        if (err && err.code === "ENOENT") reject(new Error("The NX converter (cadmpeg) is missing from this install."));
+        else if (err && err.killed) reject(new Error("Converting the part took too long and was stopped."));
+        else resolve({ code: err ? err.code : 0, report });
+      });
+  });
+}
+ipcMain.handle("convert-prt", async (e, data, name) => {
+  if (!win || e.sender !== win.webContents) return { error: "Not allowed." };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "connectiq-prt-"));
+  try {
+    const src = path.join(dir, "part.prt"), out = path.join(dir, "part.step");
+    await fs.writeFile(src, Buffer.from(data));
+    const { code, report } = await runCadmpeg(["convert", src, "-o", out]);
+    // .prt is also Creo's extension; cadmpeg recognises Creo parts but can't rebuild their solids yet
+    if (/decode report \(creo\)/.test(report))
+      return { error: "This is a PTC Creo part. Only Siemens NX .prt files can be opened; export it from Creo as STEP." };
+    if (code !== 0 || !existsSync(out)) {
+      const why = report.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^(error|\[(error|blocking)\/)/i.test(l)).slice(0, 2).join(" ");
+      return { error: `The NX part couldn't be converted${why ? `: ${why.slice(0, 300)}` : "."} Export it from NX as STEP instead.` };
+    }
+    // cadmpeg calls the part "cadmpeg_model"; name it after the file (a STEP string: ASCII, ' doubled)
+    const label = String(name || "part").replace(/\.prt$/i, "").replace(/[^\x20-\x7e]/g, "_").replace(/'/g, "''").slice(0, 200);
+    const step = (await fs.readFile(out, "latin1")).replaceAll("'cadmpeg_model'", `'${label}'`);
+    return { data: Buffer.from(step, "latin1"), incomplete: /^\s*\[(blocking|error)\//m.test(report) };
+  } catch (err) {
+    return { error: err.message || String(err) };
+  } finally {
+    fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 });
 
 app.whenReady().then(() => {
