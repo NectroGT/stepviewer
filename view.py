@@ -1,8 +1,19 @@
 """Open a STEP file in OCP CAD Viewer with its assembly tree, part names and colors.
 
     .venv/bin/python view.py part.stp     # or no argument to pick a file
+    .venv/bin/python view.py part.prt     # Siemens NX part, converted to STEP first
+
+NX .prt files are converted with the open-source cadmpeg tool (Apache-2.0,
+https://github.com/cadmpeg/cadmpeg), which must be installed and on PATH.
+Its NX support is still young: some parts may come out incomplete or be refused.
+Creo .prt files (same extension, different format) can't be read.
 """
+import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections import Counter
 
 import cadquery as cq
@@ -28,8 +39,10 @@ def pick_file():
     root = tk.Tk()
     root.withdraw()  # hide the empty main window
     path = filedialog.askopenfilename(
-        title="Select a STEP file",
-        filetypes=[("STEP files", "*.stp *.step *.STP *.STEP"), ("All files", "*.*")],
+        title="Select a STEP or NX part file",
+        filetypes=[("STEP or NX part", "*.stp *.step *.prt *.STP *.STEP *.PRT"),
+                   ("STEP files", "*.stp *.step *.STP *.STEP"),
+                   ("NX part files", "*.prt *.PRT"), ("All files", "*.*")],
     )
     root.destroy()
     return path
@@ -133,7 +146,43 @@ class StepTree:
         return asm
 
 
+def prt_to_step(path):
+    """Convert an NX .prt to a temporary STEP file with cadmpeg; return its path."""
+    exe = shutil.which("cadmpeg")
+    if not exe:
+        raise RuntimeError(
+            "Opening .prt files needs cadmpeg, which isn't installed or isn't on PATH.\n"
+            "See https://github.com/cadmpeg/cadmpeg for install steps, or export STEP from NX.")
+    out = os.path.join(tempfile.mkdtemp(prefix="prt2step-"),
+                       os.path.splitext(os.path.basename(path))[0] + ".step")
+    res = subprocess.run([exe, "convert", path, "-o", out], capture_output=True, text=True)
+    if res.returncode != 0 or not os.path.isfile(out):
+        detail = (res.stderr or res.stdout).strip() or f"exit code {res.returncode}"
+        raise RuntimeError(
+            f"cadmpeg couldn't convert {os.path.basename(path)}:\n{detail}\n"
+            "If this is a Creo part rather than NX, it can't be read; export STEP instead.")
+    # cadmpeg prints a long decode report; keep only what matters here
+    report = (res.stdout or "") + "\n" + (res.stderr or "")
+    if "decode report (creo)" in report:
+        raise RuntimeError(
+            f"{os.path.basename(path)} is a Creo part. cadmpeg can't read Creo geometry yet;\n"
+            "open it in Creo or Creo View Express, or ask for a STEP export.")
+    counts = dict(re.findall(r"^\s*(bodies|faces): (\d+)\s*$", report, re.M))
+    if counts:
+        print(f"cadmpeg read {counts.get('bodies', '0')} body(ies), {counts.get('faces', '0')} faces.")
+    if re.search(r"^\s*\[(blocking|error)/", report, re.M):
+        print("cadmpeg reported parts of the model it couldn't rebuild; "
+              "the result may be missing faces. Compare with a STEP export from NX if it matters.")
+    return out
+
+
 def load(path):
+    if path.lower().endswith(".prt"):
+        print("Converting the .prt to STEP with cadmpeg ...")
+        name = os.path.splitext(os.path.basename(path))[0]
+        model = StepTree(prt_to_step(path)).build()
+        model.name = name  # cadmpeg names the model "cadmpeg_model"
+        return model
     try:
         return StepTree(path).build()
     except Exception as e:  # fall back to a flat import if the tree can't be read
@@ -144,9 +193,12 @@ def load(path):
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         path = sys.argv[1]
-        if not path.lower().endswith((".stp", ".step")):
-            sys.exit(f"Not a STEP file: {path}\nSwitch to a .stp/.step tab first.")
-        show(load(path))
+        if not path.lower().endswith((".stp", ".step", ".prt")):
+            sys.exit(f"Not a STEP or NX part file: {path}\nSwitch to a .stp/.step/.prt tab first.")
+        try:
+            show(load(path))
+        except RuntimeError as e:
+            sys.exit(str(e))
     else:
         # keep offering the picker so several files can be viewed; Cancel to stop
         while True:
@@ -155,4 +207,7 @@ if __name__ == "__main__":
                 print("Done.")
                 break
             print(f"Opening {path} ...")
-            show(load(path))
+            try:
+                show(load(path))
+            except RuntimeError as e:
+                print(e)  # keep the picker going after a file that won't open
