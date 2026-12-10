@@ -1468,6 +1468,16 @@
       : `The NX part couldn't be converted (${r.error.replace(/\.$/, "")}). Export it from NX as STEP and open that.`);
     return { step: r.step, incomplete: !!r.incomplete };
   }
+  // Save as STEP (stepBtn): the converted file of the open NX part, made on this device. A download
+  // link in the browser; the desktop app shows its usual Save dialog for it.
+  $("stepBtn").addEventListener("click", () => {
+    if (!active || !active.step) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([active.step], { type: "application/step" }));
+    a.download = active.name.replace(/\.prt$/i, "") + ".step";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  });
   // cadmpeg names the part "cadmpeg_model"; use the file name (a STEP string: ASCII, ' doubled)
   function nameStepPart(buf, fileName) {
     const label = fileName.replace(/\.prt$/i, "").replace(/[^\x20-\x7e]/g, "_").replace(/'/g, "''").slice(0, 200);
@@ -1569,6 +1579,7 @@
     document.body.classList.toggle("wire", !!doc && !!doc.wire);
     $("drawerTitle").textContent = $("partsLbl").textContent = layers ? "Layers" : "Parts";
     $("partsBtn").setAttribute("aria-label", layers ? "Show layers list" : "Show parts list");
+    $("stepBtn").hidden = !(doc && doc.step); // only tabs converted from an NX .prt
   }
   // ---------- 3D DXF wireframes ----------
   // A DXF whose geometry has height (a 3D wireframe, 3D faces, circles tilted out of the XY
@@ -1772,13 +1783,14 @@
           docs.push(doc); opened.push(doc);
           continue;
         }
-        let buf = await f.arrayBuffer(), pext = ext, incomplete = false;
+        let buf = await f.arrayBuffer(), pext = ext, incomplete = false, stepCopy = null;
         if (b.cancelled) break;
         if (ext === "prt") {
           const r = await convertPrt(buf, f, n > 1 ? `${k + 1} of ${n}: ` : "");
           if (my !== loadSeq) return;
           if (b.cancelled) break;
           buf = r.step; pext = "step"; incomplete = r.incomplete;
+          stepCopy = buf.slice(0); // the reader takes buf; this copy is what Save as STEP writes
           busy(`<div class="spin"></div><div>Reading ${n > 1 ? `${k + 1} of ${n}: ` : ""}<b>${esc(f.name)}</b>…</div><button class="btn" type="button" data-cancel>Cancel</button>`);
         }
         let res;
@@ -1787,6 +1799,7 @@
         freshEngine();
         if (!res || !res.success || !res.meshes.length) throw new Error(MeshFiles.EXTS.includes(ext) ? "The file opened but has no triangles in it." : "The file opened but has no solid geometry in it.");
         const doc = buildDoc(res, f);
+        if (stepCopy) doc.step = stepCopy; // an NX part: its STEP can be saved (stepBtn)
         if (cut.on) cutDoc(doc, true);
         docs.push(doc); opened.push(doc);
         if (incomplete) partial.push(f.name);

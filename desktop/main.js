@@ -178,6 +178,11 @@ app.whenReady().then(() => {
     }
   });
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, done) => done(false)); // no camera, mic, etc.
+  // the page's only download is Save as STEP (a converted NX part): ask where to put it
+  session.defaultSession.on("will-download", (_e, item) => {
+    item.setSaveDialogOptions({ title: "Save as STEP", defaultPath: path.join(app.getPath("downloads"), item.getFilename()),
+      filters: [{ name: "STEP files", extensions: ["step", "stp"] }, { name: "All files", extensions: ["*"] }] });
+  });
   Menu.setApplicationMenu(menu());
   createWindow();
 });

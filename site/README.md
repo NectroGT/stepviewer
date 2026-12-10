@@ -61,6 +61,9 @@ name. The converter (`vendor/nx/nx-worker.js` running `vendor/nx/nx2step.wasm`, 
 compressed at about 6 MB) is downloaded the first time a `.prt` is opened and kept by the browser; the part
 itself never leaves the device. A typical part takes a few seconds.
 
+While an NX part's tab is open, the **STEP** button in the top bar saves the converted part as a `.step`
+file (a download in the browser, a Save dialog in the desktop app), the same file the viewer is showing.
+
 Only the solid geometry comes across: no colours, assembly placement, PMI or feature history. cadmpeg's NX
 support is young; when it reports parts of the model it couldn't rebuild, the viewer says the model may be
 missing faces, so check against a STEP export from NX before trusting measurements. PTC Creo also uses
