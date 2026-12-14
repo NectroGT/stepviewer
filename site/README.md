@@ -10,6 +10,12 @@ read as millimetres; 3MF states its unit; glTF is in metres (a model over 10 uni
 as several CAD exporters write it) and is turned from Y up to Z up. Compressed glTF (Draco, meshopt) and glTF
 with a separate .bin file are not read: save as .glb.
 
+The **Ø** button lists every hole, shaft or boss, inside radius and outside radius in the shown parts, grouped
+by diameter. Each row gives the count and depth, and tapping a row highlights those faces. Holes that a STEP file
+splits into two halves are counted once. The note under the table gives the smallest inside radius, which sets
+the largest cutter that fits every inside corner. Holes are found from the tessellated faces with the same
+cylinder fit used by the Face / hole mode.
+
 ## Privacy
 
 - Files you open are read and processed inside your browser. Nothing is uploaded.

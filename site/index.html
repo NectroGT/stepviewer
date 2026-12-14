@@ -199,7 +199,7 @@ button { font: inherit; color: inherit; }
 .cutbar #cutFlip { flex: none; border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
 .cutbar input[type="range"] { flex: 1; min-width: 0; accent-color: #c8553d; height: 32px; }
 .cutbar button:focus-visible, .cutbar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.app.comparing .views [data-view="cut"], .app.comparing .views [data-view="stock"] { opacity: .4; pointer-events: none; }
+.app.comparing .views [data-view="cut"], .app.comparing .views [data-view="stock"], .app.comparing .views [data-view="curves"] { opacity: .4; pointer-events: none; }
 /* raw material (stock) panel: top of the 3D view, below the cut bar when both are open */
 .stockbar {
   position: absolute; top: 10px; left: max(12px, env(safe-area-inset-left, 0px)); right: 68px; max-width: 460px; z-index: 2;
@@ -228,6 +228,17 @@ button { font: inherit; color: inherit; }
 .stocktab tr.on { background: color-mix(in srgb, var(--stock) 16%, transparent); }
 .stocktab tr.on th { color: var(--stock); }
 .stocknote { margin: 0; font-size: 12px; color: var(--muted); }
+/* holes and radii by diameter: same place and look as the stock panel, scrolls when long */
+.curvebar {
+  position: absolute; top: 10px; left: max(12px, env(safe-area-inset-left, 0px)); right: 68px; max-width: 460px; z-index: 2;
+  max-height: 50%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px;
+  background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; box-shadow: var(--shadow);
+}
+.curvebar[hidden] { display: none; }
+.cutbar:not([hidden]) ~ .curvebar { top: 62px; max-height: calc(50% - 52px); }
+.curvetab tr.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.curvetab tr.on th { color: var(--accent); }
+.curvetab th:first-child { white-space: normal; }
 @media (max-width: 520px) {
   .stockbar { padding: 5px 6px; gap: 4px; }
   .stocktab { font-size: 12px; }
@@ -352,13 +363,13 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .dxfmarks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .dxfmarks line { stroke: var(--mark); stroke-width: 2; }
 .dxfmarks circle { fill: var(--mark); stroke: var(--surface); stroke-width: 1.5; }
-body.dxf .stage > canvas.c3d, body.dxf .dimlabel, body.dxf .label3d, body.dxf .cutbar, body.dxf .stockbar,
+body.dxf .stage > canvas.c3d, body.dxf .dimlabel, body.dxf .label3d, body.dxf .cutbar, body.dxf .stockbar, body.dxf .curvebar,
 body.dxf .panename, body.dxf .panediv, body.dxf .modes, body.dxf .views .sep,
 body.dxf .views button:not([data-view="fit"]), body.dxf .drawer .defmat { display: none !important; }
 /* 3D DXF wireframes (bare lines): views, FIT and DIM stay; taps measure (no part/face modes),
    and cut, raw material and the weight's default material don't apply */
-body.wire .modes, body.wire .views [data-view="cut"], body.wire .views [data-view="stock"],
-body.wire .cutbar, body.wire .stockbar, body.wire .drawer .defmat { display: none !important; }
+body.wire .modes, body.wire .views [data-view="cut"], body.wire .views [data-view="stock"], body.wire .views [data-view="curves"],
+body.wire .cutbar, body.wire .stockbar, body.wire .curvebar, body.wire .drawer .defmat { display: none !important; }
 .row .sw { width: 12px; height: 12px; flex: none; border-radius: 3px; border: 1px solid var(--line); }
 </style>
 </head>
@@ -399,6 +410,7 @@ body.wire .cutbar, body.wire .stockbar, body.wire .drawer .defmat { display: non
       <button data-view="dims" aria-pressed="true" aria-label="Show overall dimensions">DIM</button>
       <button data-view="cut" aria-pressed="false" aria-label="Cut through the model">CUT</button>
       <button data-view="stock" aria-pressed="false" aria-label="Raw material: compare stock shapes" title="Raw material">RAW</button>
+      <button data-view="curves" aria-pressed="false" aria-label="Holes and radii by diameter" title="Holes and radii by diameter">Ø</button>
     </div>
     <div class="label3d" id="label3d" hidden></div>
     <div class="memwarn" id="memwarn" role="status" hidden></div>
@@ -421,6 +433,7 @@ body.wire .cutbar, body.wire .stockbar, body.wire .drawer .defmat { display: non
       </div>
       <div id="stockTable"></div>
     </div>
+    <div class="curvebar" id="curvebar" hidden><div id="curveTable"></div></div>
     <section class="readout" id="readout" aria-live="polite"></section>
     <div class="overlay" id="overlay">
       <div class="card" id="overlayText"><div class="spin"></div><div>Loading…</div></div>

@@ -67,7 +67,7 @@
     dimMat.color.set(v("--dim") || "#2f4a63");
     stockMat.color.set(v("--stock") || "#0f9d8a"); stockLineMat.color.copy(stockMat.color);
     markGroup.children.forEach((m) => m.material && m.material.color && m.material.color.copy(markColor));
-    if (faceOverlay) faceOverlay.material.color.copy(accentColor);
+    faceOverlays.forEach((o) => o.material.color.copy(accentColor));
     selected.forEach((m) => m.material.emissive.copy(accentColor));
     docs.forEach((d) => d.dxf && d.viewer.SetClearColor(v("--viewport") || "#dde3e9"));
     docs.forEach((d) => d.wire && d.meshes.forEach((m) => m.material.color.set(wireColor(m.userData.rgb))));
@@ -100,7 +100,7 @@
   let modelBox = new THREE.Box3();
   let modelRadius = 100;
   let mode = "part";
-  let selected = [], selectedGroup = null, faceOverlay = null;
+  let selected = [], selectedGroup = null, faceOverlays = [];
   let picks = [];
   let currentFace = null;
   let measureLine = null, labelPos = null;
@@ -206,6 +206,7 @@
     if (!active || !b || b === active || !solid(active) || !solid(b)) return; // solid and mesh models only
     if (cut.on) setCut(false);
     if (stock.on) setStock(false);
+    if (curves.on) setCurves(false);
     clearSelection(); clearMarks();
     if (cmp) scene.remove(cmp.b.group);
     cmp = { b }; b.group.visible = false; scene.add(b.group);
@@ -277,7 +278,7 @@
       return;
     }
     meshes = doc.meshes;
-    if (doc.wire) { if (cut.on) setCut(false); if (stock.on) setStock(false); } // not for bare lines
+    if (doc.wire) { if (cut.on) setCut(false); if (stock.on) setStock(false); if (curves.on) setCurves(false); } // not for bare lines
     scene.add(doc.group);
     if (!doc.treeBuilt) { buildTree(doc.root, doc.tree); doc.treeBuilt = true; }
     $("tree").appendChild(doc.tree);
@@ -436,6 +437,7 @@
       b.setAttribute("aria-pressed", String(dimsOn)); requestRender();
     } else if (v === "cut") { if (!cmp) setCut(!cut.on); }
     else if (v === "stock") { if (!cmp) setStock(!stock.on); }
+    else if (v === "curves") { if (!cmp) setCurves(!curves.on); }
     else if (v === "fit") frame(); else frame(...VIEWS[v]);
   }));
 
@@ -466,7 +468,7 @@
     cut.on = on;
     docs.forEach((d) => cutDoc(d, on));
     edgeMat.clippingPlanes = on ? cutPlanes : null; edgeMat.needsUpdate = true;
-    if (faceOverlay) { faceOverlay.material.clippingPlanes = on ? cutPlanes : null; faceOverlay.material.needsUpdate = true; }
+    faceOverlays.forEach((o) => { o.material.clippingPlanes = on ? cutPlanes : null; o.material.needsUpdate = true; });
     $("cutbar").hidden = !on; cutOutline.visible = on;
     document.querySelector('.views [data-view="cut"]').setAttribute("aria-pressed", String(on));
     syncCutBar(); requestRender();
@@ -558,6 +560,7 @@
 
   function setStock(on) {
     stock.on = on; stock.sig = "";
+    if (on && curves.on) setCurves(false);
     $("stockbar").hidden = !on; stockObj.visible = on;
     document.querySelector('.views [data-view="stock"]').setAttribute("aria-pressed", String(on));
     if (on) updateStock(true);
@@ -624,6 +627,96 @@
   });
   // weights follow material changes made in the parts list or the measurement panel
   document.addEventListener("change", () => { if (stock.on) { renderStockBar(); } });
+
+  // ---------- holes and radii by diameter (Ø panel) ----------
+  // Every cylindrical face of the shown parts, with split halves joined (holeGroup), grouped by
+  // kind and diameter: what a CNC programmer counts to pick drills and end mills. Faces are
+  // fitted in small batches so a big assembly doesn't freeze the page.
+  const curves = { on: false, sig: "", job: 0, groups: null, done: 0, total: 0, pick: null };
+  const CURVE_KINDS = ["Hole", "Shaft / boss", "Inside radius", "Outside radius"];
+  function setCurves(on) {
+    curves.on = on; curves.sig = ""; curves.job++;
+    if (on && stock.on) setStock(false);
+    $("curvebar").hidden = !on;
+    document.querySelector('.views [data-view="curves"]').setAttribute("aria-pressed", String(on));
+    if (!on && curves.pick != null) { clearSelection(); showHint(); }
+    if (on) updateCurves();
+  }
+  function updateCurves() { // cheap when nothing changed; called every render while open
+    let sig = active ? docs.indexOf(active) + ":" : "-";
+    meshes.forEach((m, i) => { if (m.visible) sig += i.toString(36) + ","; });
+    if (sig === curves.sig) return;
+    curves.sig = sig; curves.groups = null; curves.pick = null;
+    findCurves(meshes.filter((m) => m.visible), ++curves.job);
+  }
+  async function findCurves(list, job) {
+    curves.total = list.reduce((n, m) => n + m.userData.faces.length, 0); curves.done = 0;
+    renderCurves();
+    const groups = new Map();
+    let t0 = performance.now();
+    for (const mesh of list) {
+      const seen = new Set();
+      for (let fi = 0; fi < mesh.userData.faces.length; fi++, curves.done++) {
+        if (performance.now() - t0 > 30) {
+          renderCurves();
+          await new Promise((r) => setTimeout(r));
+          if (job !== curves.job) return; // closed, or other parts shown meanwhile
+          t0 = performance.now();
+        }
+        if (seen.has(fi)) continue;
+        const f = analyzeFace(mesh, fi);
+        if (f.type !== "cyl") continue;
+        const h = holeGroup(mesh, fi, f);
+        h.faces.forEach((j) => seen.add(j));
+        const full = h.sweep > 350, kind = full ? (h.inner ? 0 : 1) : (h.inner ? 2 : 3);
+        const key = kind + "|" + Math.round(h.radius * 2000); // same kind, diameter equal to 0.001 mm
+        let g = groups.get(key);
+        if (!g) groups.set(key, (g = { kind, radius: h.radius, items: [] }));
+        g.items.push({ mesh, faces: h.faces, length: h.length });
+      }
+    }
+    if (job !== curves.job) return;
+    curves.groups = [...groups.values()].sort((a, b) => a.kind - b.kind || a.radius - b.radius);
+    renderCurves();
+  }
+  const curveSize = (g) => (g.kind < 2 ? `Ø${num(2 * g.radius)}` : `R${num(g.radius)}`);
+  function curveDepth(g) {
+    const ls = g.items.map((i) => i.length), lo = Math.min(...ls), hi = Math.max(...ls);
+    return hi - lo < 0.0005 ? num(lo) : `${num(lo)}–${num(hi)}`;
+  }
+  function renderCurves() {
+    let html;
+    if (!curves.groups) {
+      html = `<p class="stocknote">Finding holes and radii… ${curves.total ? Math.round(100 * curves.done / curves.total) : 0}%</p>`;
+    } else if (!curves.groups.length) {
+      html = `<p class="stocknote">No holes, shafts or radii in the shown parts.</p>`;
+    } else {
+      const rows = curves.groups.map((g, i) => `<tr data-ci="${i}" class="${i === curves.pick ? "on" : ""}" title="Highlight these on the model">
+        <th>${CURVE_KINDS[g.kind]}</th><td>${curveSize(g)}</td><td>${g.items.length}</td><td>${curveDepth(g)}</td></tr>`).join("");
+      const holes = curves.groups.filter((g) => g.kind === 0);
+      const inside = curves.groups.filter((g) => g.kind === 2);
+      const notes = [];
+      if (holes.length) notes.push(`${holes.reduce((n, g) => n + g.items.length, 0)} holes in ${holes.length} size${holes.length > 1 ? "s" : ""}`);
+      if (inside.length) notes.push(`smallest inside radius R${num(inside[0].radius)}, so a cutter up to Ø${num(2 * inside[0].radius)} reaches every inside corner`);
+      html = `<table class="stocktab curvetab"><thead><tr><th></th><th>Size <small>${unit}</small></th><th>Qty</th><th>Depth</th></tr></thead><tbody>${rows}</tbody></table>
+        <p class="stocknote">${notes.length ? esc(notes.join(" · ")) + ". " : ""}Tap a row to highlight it.</p>`;
+    }
+    const el = $("curveTable"); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
+  }
+  function curveReadout(i) {
+    const g = curves.groups[i], faces = g.items.reduce((n, it) => n + it.faces.length, 0);
+    setReadout(`${head(CURVE_KINDS[g.kind], `${g.items.length} × ${curveSize(g)}`)}
+      <div class="big">${g.kind < 2 ? "Ø " + fmtLen(2 * g.radius) : "R " + fmtLen(g.radius)}</div>
+      <dl class="kv"><dt>Count</dt><dd>${g.items.length}</dd><dt>Radius</dt><dd>${fmtLen(g.radius)}</dd><dt>Diameter</dt><dd>${fmtLen(2 * g.radius)}</dd>
+      <dt>Depth / length</dt><dd>${curveDepth(g)} ${unit}</dd><dt>Faces</dt><dd>${faces}</dd></dl>`);
+  }
+  $("curvebar").addEventListener("click", (e) => {
+    const tr = e.target.closest("[data-ci]"); if (!tr || !curves.groups) return;
+    const i = +tr.dataset.ci;
+    if (i === curves.pick) { clearSelection(); showHint(); renderCurves(); return; } // tap again: un-highlight
+    highlightFaces(curves.groups[i].items.map((it) => [it.mesh, it.faces]));
+    curves.pick = i; curveReadout(i); renderCurves();
+  });
 
   // ---------- geometry helpers ----------
   function faceIndexOf(mesh, tri) {
@@ -849,8 +942,9 @@
   function clearSelection() {
     selected.forEach((m) => m.material.emissive.setRGB(0, 0, 0));
     selected = []; selectedGroup = null;
-    if (faceOverlay) { faceOverlay.geometry.dispose(); faceOverlay.material.dispose(); faceOverlay.parent.remove(faceOverlay); faceOverlay = null; }
+    faceOverlays.forEach((o) => { o.geometry.dispose(); o.material.dispose(); o.parent.remove(o); }); faceOverlays = [];
     currentFace = null;
+    if (curves.pick != null) { curves.pick = null; if (curves.on) renderCurves(); }
     document.querySelectorAll(".row.sel").forEach((r) => r.classList.remove("sel"));
     requestRender();
   }
@@ -880,22 +974,25 @@
     return (mesh.userData.sig = `${mesh.geometry.index.count}|${d.join("x")}|${meshStats(mesh).volume.toPrecision(5)}`);
   }
   const twinsOf = (mesh) => meshes.filter((m) => sigOf(m) === sigOf(mesh));
-  function highlightFace(mesh, fis) {
+  function highlightFace(mesh, fis) { highlightFaces([[mesh, fis]]); }
+  function highlightFaces(pairs) { // [[mesh, face index or indices], ...]
     clearSelection();
-    const src = mesh.geometry.index.array, parts = [];
-    [].concat(fis).forEach((fi) => { const { first, last } = mesh.userData.faces[fi]; parts.push(src.slice(3 * first, 3 * (last + 1))); });
-    const I = new Uint32Array(parts.reduce((n, a) => n + a.length, 0));
-    parts.reduce((o, a) => (I.set(a, o), o + a.length), 0);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", mesh.geometry.attributes.position);
-    g.setIndex(new THREE.Uint32BufferAttribute(I, 1));
-    faceOverlay = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
-      color: accentColor, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false,
-    }));
-    faceOverlay.raycast = () => {};
-    if (cut.on) faceOverlay.material.clippingPlanes = cutPlanes;
-    mesh.add(faceOverlay);
+    pairs.forEach(([mesh, fis]) => {
+      const src = mesh.geometry.index.array, parts = [];
+      [].concat(fis).forEach((fi) => { const { first, last } = mesh.userData.faces[fi]; parts.push(src.slice(3 * first, 3 * (last + 1))); });
+      const I = new Uint32Array(parts.reduce((n, a) => n + a.length, 0));
+      parts.reduce((o, a) => (I.set(a, o), o + a.length), 0);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", mesh.geometry.attributes.position);
+      g.setIndex(new THREE.Uint32BufferAttribute(I, 1));
+      const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+        color: accentColor, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false,
+      }));
+      o.raycast = () => {};
+      if (cut.on) o.material.clippingPlanes = cutPlanes;
+      mesh.add(o); faceOverlays.push(o);
+    });
     requestRender();
   }
   function clearMarks() {
@@ -1130,6 +1227,7 @@
     relabelDims(); requestRender(); // dimension labels follow the unit
     refreshReadout();
     if (stock.on) renderStockBar();
+    if (curves.on) renderCurves();
   });
   // re-draw whatever the panel is showing (after a unit or material change)
   function refreshReadout() {
@@ -1139,7 +1237,8 @@
     else if (mode === "dist" && picks.length) distReadout();
     else if (selectedGroup) groupReadout(selectedGroup);
     else if (selected.length) partReadout(selected[0]);
-    else if (faceOverlay && currentFace) faceReadout(...currentFace);
+    else if (faceOverlays.length && currentFace) faceReadout(...currentFace);
+    else if (curves.pick != null && faceOverlays.length) curveReadout(curves.pick);
     else showHint();
   }
 
@@ -1896,6 +1995,7 @@
       drawDims(meshes, camera, { x: 0, y: 0, w: W, h: H }, dimLabels);
       if (cut.on) updateCut();
       if (stock.on) updateStock();
+      if (curves.on) updateCurves();
       renderer.render(scene, camera);
     }
     if (labelPos && !label3d.hidden) {
