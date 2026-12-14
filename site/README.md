@@ -16,6 +16,18 @@ splits into two halves are counted once. The note under the table gives the smal
 the largest cutter that fits every inside corner. Holes are found from the tessellated faces with the same
 cylinder fit used by the Face / hole mode.
 
+The panel also lists curved faces whose diameter changes along them, in shaded rows:
+
+- countersinks, chamfers and tapers (cones), with the large Ø, small Ø and included angle;
+- spherical pockets and domes (SR);
+- ring fillets and rounds around holes and bosses (tori), with the fillet R and the Ø of its centre circle;
+- freeform faces with no single diameter.
+
+Each face is fitted as a sphere, a cone and a torus by least squares on its mesh points. The kept fit is the one
+whose surface normals match the mesh normals. Normals settle the narrow bands, such as a 1 mm chamfer, that are
+meshed with points on their two edge circles only, because those circles also lie on a sphere. Tapping such a
+face in Face / hole mode shows the same sizes.
+
 ## Privacy
 
 - Files you open are read and processed inside your browser. Nothing is uploaded.

@@ -629,11 +629,15 @@
   document.addEventListener("change", () => { if (stock.on) { renderStockBar(); } });
 
   // ---------- holes and radii by diameter (Ø panel) ----------
-  // Every cylindrical face of the shown parts, with split halves joined (holeGroup), grouped by
-  // kind and diameter: what a CNC programmer counts to pick drills and end mills. Faces are
-  // fitted in small batches so a big assembly doesn't freeze the page.
+  // Every curved face of the shown parts, grouped by kind and size: what a CNC programmer counts
+  // to pick drills and cutters. Cylinders (holes, shafts, radii) with split halves joined
+  // (holeGroup), and faces whose diameter changes along them: cones (countersinks, chamfers,
+  // tapers), spheres, ring fillets (tori) and freeform faces (analyzeCurved). Faces are fitted in
+  // small batches so a big assembly doesn't freeze the page.
   const curves = { on: false, sig: "", job: 0, groups: null, done: 0, total: 0, pick: null };
-  const CURVE_KINDS = ["Hole", "Shaft / boss", "Inside radius", "Outside radius"];
+  const CURVE_KINDS = ["Hole", "Shaft / boss", "Inside radius", "Outside radius",
+    "Countersink / chamfer", "Outside taper / chamfer", "Spherical pocket", "Ball / dome",
+    "Inside ring fillet", "Outside ring round", "Freeform"];
   function setCurves(on) {
     curves.on = on; curves.sig = ""; curves.job++;
     if (on && stock.on) setStock(false);
@@ -649,13 +653,21 @@
     curves.sig = sig; curves.groups = null; curves.pick = null;
     findCurves(meshes.filter((m) => m.visible), ++curves.job);
   }
+  const k3 = (mm) => Math.round(mm * 1000); // compare sizes to 0.001 mm
+  function curveKey(f) { // [kind, key]: features with the same key are the same size
+    if (f.type === "cyl") { const kind = f.sweep > 350 ? (f.inner ? 0 : 1) : (f.inner ? 2 : 3); return [kind, `${kind}|${k3(2 * f.radius)}`]; }
+    if (f.type === "cone") { const kind = f.inner ? 4 : 5; return [kind, `${kind}|${k3(2 * f.rMax)}|${k3(2 * f.rMin)}|${Math.round(f.angle * 10)}`]; }
+    if (f.type === "sphere") { const kind = f.inner ? 6 : 7; return [kind, `${kind}|${k3(2 * f.radius)}`]; }
+    if (f.type === "torus") { const kind = f.inner ? 8 : 9; return [kind, `${kind}|${k3(f.radius)}|${k3(2 * f.ringR)}`]; }
+    return [10, "10"];
+  }
   async function findCurves(list, job) {
     curves.total = list.reduce((n, m) => n + m.userData.faces.length, 0); curves.done = 0;
     renderCurves();
     const groups = new Map();
     let t0 = performance.now();
     for (const mesh of list) {
-      const seen = new Set();
+      const seen = new Set(), parts = []; // parts: this body's cone/sphere/torus features, to join split faces
       for (let fi = 0; fi < mesh.userData.faces.length; fi++, curves.done++) {
         if (performance.now() - t0 > 30) {
           renderCurves();
@@ -664,24 +676,42 @@
           t0 = performance.now();
         }
         if (seen.has(fi)) continue;
-        const f = analyzeFace(mesh, fi);
-        if (f.type !== "cyl") continue;
-        const h = holeGroup(mesh, fi, f);
-        h.faces.forEach((j) => seen.add(j));
-        const full = h.sweep > 350, kind = full ? (h.inner ? 0 : 1) : (h.inner ? 2 : 3);
-        const key = kind + "|" + Math.round(h.radius * 2000); // same kind, diameter equal to 0.001 mm
+        let f = analyzeFace(mesh, fi);
+        if (f.type === "plane") continue;
+        if (f.type === "cyl") { f = holeGroup(mesh, fi, f); f.faces.forEach((j) => seen.add(j)); }
+        else f = { ...analyzeCurved(mesh, fi), faces: [fi] };
+        const [kind, key] = curveKey(f);
+        if (f.type !== "cyl" && f.type !== "free") { // a cone, sphere or torus split into pieces counts once
+          const tol = Math.max(0.002 * f.radius || 0, 0.01);
+          const same = parts.find((q) => q.key === key && q.f.center.distanceTo(f.center) < tol && (!f.axis || Math.abs(q.f.axis.dot(f.axis)) > 0.9999));
+          if (same) { same.item.faces.push(fi); continue; }
+        }
         let g = groups.get(key);
-        if (!g) groups.set(key, (g = { kind, radius: h.radius, items: [] }));
-        g.items.push({ mesh, faces: h.faces, length: h.length });
+        if (!g) groups.set(key, (g = { kind, rep: f, items: [] }));
+        const item = { mesh, faces: f.faces, length: f.length, area: f.area };
+        g.items.push(item);
+        if (f.type !== "cyl" && f.type !== "free") parts.push({ key, f, item });
       }
     }
     if (job !== curves.job) return;
-    curves.groups = [...groups.values()].sort((a, b) => a.kind - b.kind || a.radius - b.radius);
+    const big = (g) => g.rep.rMax || g.rep.radius || 0;
+    curves.groups = [...groups.values()].sort((a, b) => a.kind - b.kind || big(a) - big(b) || (a.rep.ringR || 0) - (b.rep.ringR || 0));
     renderCurves();
   }
-  const curveSize = (g) => (g.kind < 2 ? `Ø${num(2 * g.radius)}` : `R${num(g.radius)}`);
+  function curveSize(g) {
+    const f = g.rep;
+    switch (f.type) {
+      case "cyl": return g.kind < 2 ? `Ø${num(2 * f.radius)}` : `R${num(f.radius)}`;
+      case "cone": return `Ø${num(2 * f.rMax)}→Ø${num(2 * f.rMin)} · ${+f.angle.toFixed(1)}°`;
+      case "sphere": return `SR${num(f.radius)}`;
+      case "torus": return `R${num(f.radius)} on Ø${num(2 * f.ringR)}`;
+      default: return "—";
+    }
+  }
   function curveDepth(g) {
-    const ls = g.items.map((i) => i.length), lo = Math.min(...ls), hi = Math.max(...ls);
+    const ls = g.items.map((i) => i.length).filter((l) => l != null);
+    if (!ls.length) return "—";
+    const lo = Math.min(...ls), hi = Math.max(...ls);
     return hi - lo < 0.0005 ? num(lo) : `${num(lo)}–${num(hi)}`;
   }
   function renderCurves() {
@@ -689,26 +719,48 @@
     if (!curves.groups) {
       html = `<p class="stocknote">Finding holes and radii… ${curves.total ? Math.round(100 * curves.done / curves.total) : 0}%</p>`;
     } else if (!curves.groups.length) {
-      html = `<p class="stocknote">No holes, shafts or radii in the shown parts.</p>`;
+      html = `<p class="stocknote">No holes, shafts, radii or other curved faces in the shown parts.</p>`;
     } else {
-      const rows = curves.groups.map((g, i) => `<tr data-ci="${i}" class="${i === curves.pick ? "on" : ""}" title="Highlight these on the model">
+      const rows = curves.groups.map((g, i) => `<tr data-ci="${i}" class="${i === curves.pick ? "on" : ""}${g.kind >= 4 ? " vary" : ""}" title="Highlight these on the model">
         <th>${CURVE_KINDS[g.kind]}</th><td>${curveSize(g)}</td><td>${g.items.length}</td><td>${curveDepth(g)}</td></tr>`).join("");
       const holes = curves.groups.filter((g) => g.kind === 0);
       const inside = curves.groups.filter((g) => g.kind === 2);
+      const fillets = curves.groups.filter((g) => g.kind === 8);
+      const vary = curves.groups.filter((g) => g.kind >= 4).reduce((n, g) => n + g.items.length, 0);
       const notes = [];
-      if (holes.length) notes.push(`${holes.reduce((n, g) => n + g.items.length, 0)} holes in ${holes.length} size${holes.length > 1 ? "s" : ""}`);
-      if (inside.length) notes.push(`smallest inside radius R${num(inside[0].radius)}, so a cutter up to Ø${num(2 * inside[0].radius)} reaches every inside corner`);
+      if (holes.length) { const nh = holes.reduce((n, g) => n + g.items.length, 0); notes.push(`${nh} hole${nh > 1 ? "s" : ""} in ${holes.length} size${holes.length > 1 ? "s" : ""}`); }
+      if (inside.length) notes.push(`smallest inside radius R${num(inside[0].rep.radius)}, so a cutter up to Ø${num(2 * inside[0].rep.radius)} reaches every inside corner`);
+      if (fillets.length) notes.push(`smallest inside ring fillet R${num(Math.min(...fillets.map((g) => g.rep.radius)))} needs a ball or bull-nose cutter of that corner radius or less`);
+      if (vary) notes.push(`${vary} curved feature${vary > 1 ? "s" : ""} with a changing diameter (shaded)`);
       html = `<table class="stocktab curvetab"><thead><tr><th></th><th>Size <small>${unit}</small></th><th>Qty</th><th>Depth</th></tr></thead><tbody>${rows}</tbody></table>
         <p class="stocknote">${notes.length ? esc(notes.join(" · ")) + ". " : ""}Tap a row to highlight it.</p>`;
     }
     const el = $("curveTable"); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
   }
   function curveReadout(i) {
-    const g = curves.groups[i], faces = g.items.reduce((n, it) => n + it.faces.length, 0);
+    const g = curves.groups[i], f = g.rep, faces = g.items.reduce((n, it) => n + it.faces.length, 0);
+    let main, rows;
+    if (f.type === "cyl") {
+      main = g.kind < 2 ? "Ø " + fmtLen(2 * f.radius) : "R " + fmtLen(f.radius);
+      rows = [["Radius", fmtLen(f.radius)], ["Diameter", fmtLen(2 * f.radius)], ["Depth / length", `${curveDepth(g)} ${unit}`]];
+    } else if (f.type === "cone") {
+      main = `Ø ${num(2 * f.rMax)} → ${num(2 * f.rMin)} <small>${unit}</small>`;
+      rows = [["Large diameter", fmtLen(2 * f.rMax)], ["Small diameter", fmtLen(2 * f.rMin)], ["Included angle", f.angle.toFixed(2) + "°"], ["Depth / length", `${curveDepth(g)} ${unit}`],
+        ["Arc", f.sweep > 350 ? "full 360°" : `${f.sweep.toFixed(1)}° (part of a cone, e.g. a fillet whose radius changes)`]];
+    } else if (f.type === "sphere") {
+      main = "SR " + fmtLen(f.radius);
+      rows = [["Sphere radius", fmtLen(f.radius)], ["Sphere diameter", fmtLen(2 * f.radius)]];
+    } else if (f.type === "torus") {
+      main = "R " + fmtLen(f.radius);
+      rows = [["Fillet radius", fmtLen(f.radius)], ["Centre circle Ø", fmtLen(2 * f.ringR)], ["Fillet spans Ø", `${num(2 * (f.ringR - f.radius))} – ${num(2 * (f.ringR + f.radius))} ${unit}`],
+        ["Arc", f.sweep > 350 ? "full 360°" : f.sweep.toFixed(1) + "°"]];
+    } else {
+      main = fmtArea(g.items.reduce((t, it) => t + it.area, 0));
+      rows = [["Note", "no single diameter: blend, variable fillet or sculpted face"]];
+    }
     setReadout(`${head(CURVE_KINDS[g.kind], `${g.items.length} × ${curveSize(g)}`)}
-      <div class="big">${g.kind < 2 ? "Ø " + fmtLen(2 * g.radius) : "R " + fmtLen(g.radius)}</div>
-      <dl class="kv"><dt>Count</dt><dd>${g.items.length}</dd><dt>Radius</dt><dd>${fmtLen(g.radius)}</dd><dt>Diameter</dt><dd>${fmtLen(2 * g.radius)}</dd>
-      <dt>Depth / length</dt><dd>${curveDepth(g)} ${unit}</dd><dt>Faces</dt><dd>${faces}</dd></dl>`);
+      <div class="big">${main}</div>
+      <dl class="kv"><dt>Count</dt><dd>${g.items.length}</dd>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}<dt>Faces</dt><dd>${faces}</dd></dl>`);
   }
   $("curvebar").addEventListener("click", (e) => {
     const tr = e.target.closest("[data-ci]"); if (!tr || !curves.groups) return;
@@ -924,6 +976,154 @@
       center: f.center.clone().addScaledVector(axis, (amin + amax) / 2) };
   }
 
+  // Curved faces that are not cylinders: their diameter changes along them. Tested in turn, using
+  // the mesh points and normals (both lie on the true surface):
+  //   sphere: every normal line passes through one point (the centre);
+  //   cone:   every normal makes the same angle with the axis, and the radius grows linearly;
+  //   torus:  stepping in from the surface by the tube radius lands on one circle (the spine);
+  //   anything else is freeform (B-spline blends, variable fillets, ...).
+  function faceSamples(mesh, fi) {
+    const g = mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, I = g.index.array;
+    const { first, last } = mesh.userData.faces[fi];
+    const vset = new Set();
+    for (let k = 3 * first; k < 3 * (last + 1); k++) vset.add(I[k]);
+    const vs = [...vset];
+    return { vs, pts: vs.map((v) => new THREE.Vector3().fromArray(P, 3 * v)), nrm: vs.map((v) => new THREE.Vector3().fromArray(N, 3 * v).normalize()) };
+  }
+  const basisOf = (a) => { const u = new THREE.Vector3().crossVectors(a, Math.abs(a.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize(); return [u, new THREE.Vector3().crossVectors(a, u)]; };
+  const rmsOf = (xs, m) => Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / xs.length);
+  const meanOf = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
+  function covEig(vs) { // principal axes of a point/vector cloud; values ascending with vectors
+    const m = vs.reduce((s, v) => s.add(v), new THREE.Vector3()).multiplyScalar(1 / vs.length), M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    vs.forEach((v) => { const d = [v.x - m.x, v.y - m.y, v.z - m.z]; for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) M[r][k] += d[r] * d[k]; });
+    const e = eigenSym3(M), o = [0, 1, 2].sort((p, q) => e.values[p] - e.values[q]);
+    return { mean: m, values: o.map((k) => e.values[k] / vs.length), vectors: o.map((k) => e.vectors[k].normalize()) };
+  }
+  function circleIn(pts, a) { // circle fit in the plane across a; null if the points are not on one
+    const [u, w] = basisOf(a), o = pts[0];
+    const loc = pts.map((p) => { const d = p.clone().sub(o); return [d.dot(u), d.dot(w)]; });
+    let Sxx = 0, Sxy = 0, Syy = 0, Sx = 0, Sy = 0, Sxz = 0, Syz = 0, Sz = 0;
+    loc.forEach(([x, y]) => { const z = x * x + y * y; Sxx += x * x; Sxy += x * y; Syy += y * y; Sx += x; Sy += y; Sxz += x * z; Syz += y * z; Sz += z; });
+    const s = solve3([[Sxx, Sxy, Sx], [Sxy, Syy, Sy], [Sx, Sy, loc.length]], [-Sxz, -Syz, -Sz]);
+    if (!s) return null;
+    const cx = -s[0] / 2, cy = -s[1] / 2, R = Math.sqrt(Math.max(cx * cx + cy * cy - s[2], 0));
+    const res = rmsOf(loc.map(([x, y]) => Math.hypot(x - cx, y - cy)), R);
+    return { center: o.clone().addScaledVector(u, cx).addScaledVector(w, cy), R, res };
+  }
+  function analyzeCurved(mesh, fi) {
+    const c = mesh.userData.curvedCache || (mesh.userData.curvedCache = new Map());
+    if (c.has(fi)) return c.get(fi);
+    const f = analyzeFace(mesh, fi), { vs, pts, nrm } = faceSamples(mesh, fi);
+    const size = f.box.getSize(new THREE.Vector3()).length(), tol = Math.max(2e-4 * size, 5e-4);
+    let info = { type: "free", area: f.area, box: f.box, faceNo: fi + 1 };
+    if (pts.length >= 8) {
+      // A thin band (e.g. a 1 mm chamfer) is meshed with points on its two edge circles only, and two
+      // coaxial circles lie on a sphere and a torus as well as a cone. The points fit all of them, so
+      // keep the shape whose own normals best match the mesh normals.
+      const fits = [fitSphere(pts, nrm, tol), fitCone(pts, nrm, tol), fitTorus(pts, nrm, tol, size)].filter(Boolean);
+      if (fits.length) info = fits.reduce((p, q) => (q.nerr < p.nerr ? q : p));
+    }
+    Object.assign(info, { area: f.area, box: f.box, faceNo: fi + 1, verts: vs });
+    c.set(fi, info);
+    return info;
+  }
+  // Levenberg-Marquardt on a residual function (numeric Jacobian), as in fitCylinder.
+  function lmFit(resid, p0) {
+    const sse = (r) => r.reduce((t, v) => t + v * v, 0);
+    let prm = p0.slice(), r = resid(prm), cost = sse(r), lambda = 1e-3;
+    for (let it = 0; it < 80; it++) {
+      const J = prm.map((v, k) => { const h = 1e-7 * Math.max(1, Math.abs(v)), q = prm.slice(); q[k] += h; const rk = resid(q); return rk.map((x, i) => (x - r[i]) / h); });
+      const n = prm.length;
+      const A = [...Array(n)].map((_, p) => [...Array(n)].map((_, q) => J[p].reduce((t, v, i) => t + v * J[q][i], 0)));
+      const g = [...Array(n)].map((_, p) => -J[p].reduce((t, v, i) => t + v * r[i], 0));
+      let improved = false;
+      for (let tries = 0; tries < 8 && !improved; tries++) {
+        const step = solveN(A.map((row, p) => row.map((v, q) => (p === q ? v * (1 + lambda) + 1e-15 : v))), g); if (!step) break;
+        const q = prm.map((v, k) => v + step[k]), rq = resid(q), cq = sse(rq);
+        if (cq < cost) { const dc = cost - cq; prm = q; r = rq; cost = cq; lambda = Math.max(lambda / 4, 1e-9); improved = true; if (dc < 1e-20) it = 99; }
+        else lambda *= 8;
+      }
+      if (!improved) break;
+    }
+    return { p: prm, rms: Math.sqrt(cost / r.length) };
+  }
+  // mean misfit (1 - |cos|) between the mesh normals and a fitted shape's normals
+  const normalErr = (pts, nrm, nAt) => meanOf(pts.map((p, i) => 1 - Math.abs(nrm[i].dot(nAt(p).normalize()))));
+  // Normals point out of the material: into the hole, pocket or fillet when it is concave.
+  const pointsInward = (pts, nrm, at) => pts.reduce((t, p, i) => t + (nrm[i].dot(at(p)) < 0 ? 1 : -1), 0) > 0;
+  function fitSphere(pts, nrm, tol) { // algebraic sphere through the points: x²+y²+z² + Dx + Ey + Fz + G = 0
+    const A = [...Array(4)].map(() => [0, 0, 0, 0]), b = [0, 0, 0, 0];
+    pts.forEach((p) => { const row = [p.x, p.y, p.z, 1], rhs = -(p.x * p.x + p.y * p.y + p.z * p.z); for (let r = 0; r < 4; r++) { b[r] += row[r] * rhs; for (let k = 0; k < 4; k++) A[r][k] += row[r] * row[k]; } });
+    const s = solveN(A, b); if (!s) return null;
+    const C = new THREE.Vector3(-s[0] / 2, -s[1] / 2, -s[2] / 2), d = pts.map((p) => p.distanceTo(C)), R = meanOf(d);
+    if (!(R > tol) || rmsOf(d, R) > tol) return null;
+    return { type: "sphere", nerr: normalErr(pts, nrm, (p) => p.clone().sub(C)), center: C, radius: R, inner: pointsInward(pts, nrm, (p) => p.clone().sub(C)) };
+  }
+  function fitCone(pts, nrm, tol) {
+    // first guess from the normals: all at one angle to the axis, all lines through it
+    const e = covEig(nrm), a0 = e.vectors[0], cs = nrm.map((n) => n.dot(a0)), cm = meanOf(cs);
+    if (Math.abs(cm) < 0.01 || Math.abs(cm) > 0.995 || rmsOf(cs, cm) > 0.03) return null;
+    const [u, w] = basisOf(a0);
+    let a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
+    pts.forEach((p, i) => {
+      let dx = nrm[i].dot(u), dy = nrm[i].dot(w); const l = Math.hypot(dx, dy); if (l < 1e-9) return; dx /= l; dy /= l;
+      const qx = p.dot(u), qy = p.dot(w), m11 = 1 - dx * dx, m12 = -dx * dy, m22 = 1 - dy * dy;
+      a11 += m11; a12 += m12; a22 += m22; b1 += m11 * qx + m12 * qy; b2 += m12 * qx + m22 * qy;
+    });
+    const det = a11 * a22 - a12 * a12; if (Math.abs(det) < 1e-12) return null;
+    const X0 = new THREE.Vector3().addScaledVector(u, (a22 * b1 - a12 * b2) / det).addScaledVector(w, (a11 * b2 - a12 * b1) / det);
+    // then fit the points: radius from the axis = r0 + k·(distance along it)
+    const geo = (q) => {
+      const a = a0.clone().addScaledVector(u, q[0]).addScaledVector(w, q[1]).normalize();
+      const X = X0.clone().addScaledVector(u, q[2]).addScaledVector(w, q[3]);
+      return { a, X, zr: pts.map((p) => { const d = p.clone().sub(X), z = d.dot(a); return [z, d.addScaledVector(a, -z).length()]; }) };
+    };
+    const g0 = geo([0, 0, 0, 0]), zm = meanOf(g0.zr.map((v) => v[0])), rm = meanOf(g0.zr.map((v) => v[1]));
+    const k0 = g0.zr.reduce((t, [z, r]) => t + (z - zm) * (r - rm), 0) / (g0.zr.reduce((t, [z]) => t + (z - zm) ** 2, 0) || 1e-30);
+    const fit = lmFit((q) => geo(q).zr.map(([z, r]) => r - (q[4] + q[5] * z)), [0, 0, 0, 0, rm - k0 * zm, k0]);
+    const q = fit.p, k = q[5];
+    if (fit.rms > tol || Math.abs(k) < 0.01) return null; // not a cone, or really a cylinder
+    const { a, X, zr } = geo(q), [uu, ww] = basisOf(a);
+    const zs = zr.map((v) => v[0]), zmin = Math.min(...zs), zmax = Math.max(...zs);
+    const rA = q[4] + k * zmin, rB = q[4] + k * zmax;
+    const ang = pts.map((p) => { const d = p.clone().sub(X); d.addScaledVector(a, -d.dot(a)); return Math.atan2(d.dot(ww), d.dot(uu)); });
+    const coneN = (p) => { const d = p.clone().sub(X); d.addScaledVector(a, -d.dot(a)).normalize(); return d.addScaledVector(a, -k); };
+    return { type: "cone", nerr: normalErr(pts, nrm, coneN), axis: a, rMax: Math.max(rA, rB), rMin: Math.max(Math.min(rA, rB), 0), length: zmax - zmin,
+      angle: 2 * THREE.MathUtils.radToDeg(Math.atan(Math.abs(k))), sweep: sweepOf(ang),
+      center: X.clone().addScaledVector(a, (zmin + zmax) / 2),
+      inner: pointsInward(pts, nrm, (p) => { const d = p.clone().sub(X); return d.addScaledVector(a, -d.dot(a)); }) };
+  }
+  function fitTorus(pts, nrm, tol, size) {
+    // first guess from the normals: stepping in by the tube radius lands on one circle (the spine)
+    const spineFit = (r, sgn) => {
+      const q = pts.map((p, i) => p.clone().addScaledVector(nrm[i], -sgn * r));
+      const e = covEig(q), c = circleIn(q, e.vectors[0]);
+      return c ? { err: Math.hypot(Math.sqrt(Math.max(e.values[0], 0)), c.res), axis: e.vectors[0], c } : null;
+    };
+    let best = null;
+    for (const sgn of [1, -1]) for (let i = 0; i <= 48; i++) {
+      const r = size * 1e-3 * Math.pow(1e3, i / 48), s = spineFit(r, sgn);
+      if (s && (!best || s.err < best.err)) best = { ...s, r };
+    }
+    if (!best || best.err > 0.05 * size || best.c.R < tol) return null;
+    // then fit the points: distance from the spine circle = tube radius
+    const a0 = best.axis, [u, w] = basisOf(a0), C0 = best.c.center;
+    const geo = (q) => {
+      const a = a0.clone().addScaledVector(u, q[0]).addScaledVector(w, q[1]).normalize();
+      const C = C0.clone().addScaledVector(u, q[2]).addScaledVector(w, q[3]).addScaledVector(a0, q[4]);
+      return { a, C, d: pts.map((p) => { const d = p.clone().sub(C), z = d.dot(a); return Math.hypot(d.addScaledVector(a, -z).length() - q[5], z) - q[6]; }) };
+    };
+    const fit = lmFit((q) => geo(q).d, [0, 0, 0, 0, 0, best.c.R, best.r]);
+    const q = fit.p;
+    if (fit.rms > tol || q[6] < tol || q[5] < tol) return null;
+    const { a, C } = geo(q), [uu, ww] = basisOf(a);
+    const ang = pts.map((p) => { const d = p.clone().sub(C); return Math.atan2(d.dot(ww), d.dot(uu)); });
+    // concave fillet: the tube centre is in front of the surface (outside the material)
+    const inner = pointsInward(pts, nrm, (p) => { const d = p.clone().sub(C), z = d.dot(a); d.addScaledVector(a, -z); const s = d.clone().setLength(q[5]).add(C); return p.clone().sub(s); });
+    const torusN = (p) => { const d = p.clone().sub(C), z = d.dot(a); d.addScaledVector(a, -z); return p.clone().sub(d.setLength(q[5]).add(C)); };
+    return { type: "torus", nerr: normalErr(pts, nrm, torusN), axis: a, center: C, radius: Math.abs(q[6]), ringR: q[5], inner, sweep: sweepOf(ang) };
+  }
+
   function meshStats(mesh) {
     if (mesh.userData.stats) return mesh.userData.stats;
     const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index.array;
@@ -1119,11 +1319,25 @@
       return { what, main, rows: [["Radius", fmtLen(f.radius)], ["Diameter", fmtLen(2 * f.radius)], ["Depth / length", fmtLen(f.length)],
         ["Arc", full ? "full 360°" : f.sweep.toFixed(1) + "°"], ["Axis", vecStr(f.axis)], ["Centre", ptStr(f.center)]] };
     }
+    const sweepRow = f.sweep != null ? [["Arc", f.sweep > 350 ? "full 360°" : f.sweep.toFixed(1) + "°"]] : [];
+    if (f.type === "cone") {
+      return { what: f.inner ? "Countersink / chamfer" : "Outside taper / chamfer", main: `Ø ${num(2 * f.rMax)} → ${num(2 * f.rMin)} <small>${unit}</small>`,
+        rows: [["Large diameter", fmtLen(2 * f.rMax)], ["Small diameter", fmtLen(2 * f.rMin)], ["Included angle", f.angle.toFixed(2) + "°"],
+          ["Depth / length", fmtLen(f.length)], ...sweepRow, ["Axis", vecStr(f.axis)]] };
+    }
+    if (f.type === "sphere") {
+      return { what: f.inner ? "Spherical pocket" : "Ball / dome", main: "SR " + fmtLen(f.radius),
+        rows: [["Sphere radius", fmtLen(f.radius)], ["Sphere diameter", fmtLen(2 * f.radius)], ["Centre", ptStr(f.center)]] };
+    }
+    if (f.type === "torus") {
+      return { what: f.inner ? "Inside ring fillet" : "Outside ring round", main: "R " + fmtLen(f.radius),
+        rows: [["Fillet radius", fmtLen(f.radius)], ["Centre circle Ø", fmtLen(2 * f.ringR)], ...sweepRow, ["Axis", vecStr(f.axis)], ["Centre", ptStr(f.center)]] };
+    }
     const s = f.box.getSize(new THREE.Vector3());
     if (f.type === "plane") {
       return { what: "Flat face", main: fmtArea(f.area), rows: [["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`], ["Normal", vecStr(f.normal)]] };
     }
-    return { what: "Curved face", main: fmtArea(f.area), rows: [["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`]] };
+    return { what: f.type === "free" ? "Freeform face" : "Curved face", main: fmtArea(f.area), rows: [["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`]] };
   }
   const vecStr = (v) => `${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}`;
   const ptStr = (p) => `${num(p.x)}, ${num(p.y)}, ${num(p.z)}`;
@@ -1194,6 +1408,7 @@
     if (mode === "part") { selectMesh(mesh); partReadout(mesh); if (drawerOpen()) revealSelected(true); return; }
     let f = fi >= 0 ? analyzeFace(mesh, fi) : null;
     if (f && f.type === "cyl") f = holeGroup(mesh, fi, f);
+    else if (f && f.type === "curved" && mode === "face") f = analyzeCurved(mesh, fi); // cone, sphere, ring fillet or freeform
     if (mode === "face") { if (f) { highlightFace(mesh, f.faces || fi); currentFace = [mesh, f]; faceReadout(mesh, f); } return; }
     // distance
     if (picks.length >= 2) clearMarks();

@@ -239,6 +239,7 @@ button { font: inherit; color: inherit; }
 .curvetab tr.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .curvetab tr.on th { color: var(--accent); }
 .curvetab th:first-child { white-space: normal; }
+.curvetab tr.vary:not(.on) { background: color-mix(in srgb, var(--mark) 9%, transparent); } /* diameter changes along the face */
 @media (max-width: 520px) {
   .stockbar { padding: 5px 6px; gap: 4px; }
   .stocktab { font-size: 12px; }
