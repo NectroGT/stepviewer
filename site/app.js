@@ -1267,7 +1267,7 @@
     return {
       part: "Tap a part to see its size. Drag to turn, pinch to zoom, two fingers to pan.",
       face: "Tap a face to see its size, or a hole to get its diameter.",
-      dist: "Tap two points. Corners snap. Tap two flat faces for thickness, or two holes for centre distance.",
+      dist: "Tap two points. Corners snap. Tap two flat faces for thickness, or two holes for centre distance. Tap near an edge to extend it as a dashed guide, then tap along the guide to place the point.",
     }[m];
   }
   function showHint() {
@@ -1311,7 +1311,7 @@
       <dt>Total volume</dt><dd>${fmtVol(vol)}</dd></dl>`);
   }
 
-  function describeFace(f) {
+  function describeFace(f, mesh) {
     if (f.type === "cyl") {
       const full = f.sweep > 350;
       const what = full ? (f.inner ? "Hole" : "Shaft / boss") : (f.inner ? "Inside radius" : "Outside radius");
@@ -1334,16 +1334,49 @@
         rows: [["Fillet radius", fmtLen(f.radius)], ["Centre circle Ø", fmtLen(2 * f.ringR)], ...sweepRow, ["Axis", vecStr(f.axis)], ["Centre", ptStr(f.center)]] };
     }
     const s = f.box.getSize(new THREE.Vector3());
+    const withSize = (dims) => `${fmtArea(f.area)} <span class="bigsub">· ${dims.map(num).join(" × ")} <small>${unit}</small></span>`;
     if (f.type === "plane") {
-      return { what: "Flat face", main: fmtArea(f.area), rows: [["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`], ["Normal", vecStr(f.normal)]] };
+      const r = mesh ? planeRect(mesh, f) : null;
+      const sz = !r ? [] : r.round ? [["Outside diameter", fmtLen(r.round)]] : [["Length × width", `${num(r.len)} × ${num(r.wid)} ${unit}`]];
+      return { what: r && r.round ? "Round flat face" : "Flat face",
+        main: !r ? fmtArea(f.area) : r.round ? `${fmtArea(f.area)} <span class="bigsub">· Ø${num(r.round)} <small>${unit}</small></span>` : withSize([r.len, r.wid]),
+        rows: [...sz, ["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`], ["Normal", vecStr(f.normal)]] };
     }
-    return { what: f.type === "free" ? "Freeform face" : "Curved face", main: fmtArea(f.area), rows: [["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`]] };
+    const dims = [s.x, s.y, s.z].filter((v) => v > 1e-6).sort((a, b) => b - a);
+    return { what: f.type === "free" ? "Freeform face" : "Curved face", main: withSize(dims), rows: [["Extent X · Y · Z", `${num(s.x)} · ${num(s.y)} · ${num(s.z)}`]] };
+  }
+  // Length × width of a flat face in its own plane: the smallest rectangle around it (rotating
+  // calipers on the convex hull), so a face at an angle to X, Y and Z still reads its true size.
+  function planeRect(mesh, f) {
+    if (f.rect) return f.rect;
+    const [u, w] = basisOf(f.normal);
+    const q = faceSamples(mesh, f.faceNo - 1).pts.map((p) => [p.dot(u), p.dot(w)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [], upper = [];
+    for (const p of q) { while (lower.length > 1 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
+    for (const p of q.slice().reverse()) { while (upper.length > 1 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
+    const hull = lower.slice(0, -1).concat(upper.slice(0, -1));
+    let best = null;
+    for (let i = 0; i < hull.length; i++) {
+      const a = hull[i], b = hull[(i + 1) % hull.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 1e-9) continue;
+      const ex = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of hull) { const x = p[0] * ex[0] + p[1] * ex[1], y = -p[0] * ex[1] + p[1] * ex[0]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      const A = (x1 - x0) * (y1 - y0);
+      if (!best || A < best.A - 1e-9) best = { A, len: Math.max(x1 - x0, y1 - y0), wid: Math.min(x1 - x0, y1 - y0) };
+    }
+    // a round face (end of a shaft, top of a boss, washer face): its outline is a circle
+    if (hull.length >= 8) {
+      const c = circleIn(hull.map(([x, y]) => u.clone().multiplyScalar(x).addScaledVector(w, y)), f.normal);
+      if (c && c.res < Math.max(1e-4 * c.R, 5e-4)) return (f.rect = { ...best, round: 2 * c.R });
+    }
+    return (f.rect = best);
   }
   const vecStr = (v) => `${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}`;
   const ptStr = (p) => `${num(p.x)}, ${num(p.y)}, ${num(p.z)}`;
 
   function faceReadout(mesh, f) {
-    const d = describeFace(f);
+    const d = describeFace(f, mesh);
     setReadout(`${head(d.what, mesh.userData.name + (f.faces && f.faces.length > 1 ? ` · ${f.faces.length} faces` : " · face " + f.faceNo))}
       <div class="big">${d.main}</div>
       <dl class="kv">${d.rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
@@ -1352,7 +1385,10 @@
 
   function distReadout() {
     if (picks.length === 1) {
-      setReadout(`${head("Distance", "Point 1 set")}<div class="hint">Tap the second point.</div>`);
+      const g = picks[0].guide;
+      if (g) setReadout(`${head("Distance", "Point 1 on an edge guide")}<div class="big">${g.kind === "line" ? "Line" : g.full ? "Circle" : "Arc"} <small>${edgeStr(g)}</small></div>
+        <div class="hint">Point 1 is ${esc(whereOnGuide(picks[0]))}. Tap along the dashed guide to slide it (it snaps to the ends, middle${g.kind === "circle" ? " and centre" : ""}), or tap the second point.</div>`);
+      else setReadout(`${head("Distance", "Point 1 set")}<div class="hint">Tap the second point.</div>`);
       return;
     }
     const [A, B] = picks;
@@ -1370,10 +1406,25 @@
       if (Math.abs(cy.axis.dot(pl.normal)) < 0.0005) special = ["Hole centre to face", Math.abs(cy.center.clone().sub(pl.point).dot(pl.normal))];
     }
     const pp = dv.length();
+    // points on edge guides: where each sits, distance across to the other guide, angle between edges
+    const extra = [];
+    picks.forEach((pk, i) => { if (pk.guide) extra.push([`Point ${i + 1}`, `${esc(whereOnGuide(pk))} (${edgeStr(pk.guide)})`]); });
+    const ga = A.guide, gb = B.guide;
+    const toLine = (p, g) => { const d = p.clone().sub(g.o); return d.addScaledVector(g.u, -d.dot(g.u)).length(); };
+    if (ga && ga.kind === "line") extra.push(["Point 2 square to line 1", fmtLen(toLine(B.point, ga))]);
+    if (gb && gb.kind === "line") extra.push(["Point 1 square to line 2", fmtLen(toLine(A.point, gb))]);
+    if (ga && gb && ga.kind === "line" && gb.kind === "line") {
+      const ang = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.abs(ga.u.dot(gb.u)))));
+      extra.push(["Angle between edges", ang.toFixed(2) + "°"]);
+      if (ang < 0.01) { special = ["Edge to edge (parallel)", toLine(gb.o, ga)]; }
+    }
+    if (ga && gb && ga.kind === "circle" && gb.kind === "circle") special = ["Centre to centre", ga.c.distanceTo(gb.c)];
+    else if (ga && ga.kind === "circle" && A.at !== "circle centre") extra.push(["Point 2 to circle 1 centre", fmtLen(B.point.distanceTo(ga.c))]);
+    else if (gb && gb.kind === "circle" && B.at !== "circle centre") extra.push(["Point 1 to circle 2 centre", fmtLen(A.point.distanceTo(gb.c))]);
     label3d.textContent = fmtLen(special ? special[1] : pp, unit === "in" ? 4 : 2);
     setReadout(`${head("Distance", special ? special[0] : "Point to point")}
       <div class="big">${fmtLen(special ? special[1] : pp)}</div>
-      <dl class="kv">${special ? `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}
+      <dl class="kv">${special ? `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}${extra.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
       <dt>ΔX</dt><dd>${fmtLen(Math.abs(dv.x))}</dd><dt>ΔY</dt><dd>${fmtLen(Math.abs(dv.y))}</dd><dt>ΔZ</dt><dd>${fmtLen(Math.abs(dv.z))}</dd></dl>`);
   }
 
@@ -1399,25 +1450,206 @@
     });
     return best || hit.point.clone();
   }
+  // ---------- edges and guide lines (Distance mode) ----------
+  // A tap near an edge picks the edge: a straight edge becomes a dashed line running on past its
+  // ends, an arc becomes its whole circle. The point sits on that guide; taps along the guide slide
+  // it (snapping to the edge's ends, its middle and the circle's centre), taps elsewhere set the
+  // next point. Edges come from the face's boundary in the mesh: the boundary is walked from the
+  // nearest segment while the points stay on one line, or on one circle.
+  const EDGE_PX = 18, SNAP_PX = 14;
+  const tapScreen = (p, rect) => { const s = p.clone().project(camera); return { x: (s.x + 1) / 2 * rect.width + rect.left, y: (1 - s.y) / 2 * rect.height + rect.top, front: s.z < 1 }; };
+  function segPx(x, y, a, b) { // screen distance from (x, y) to segment a-b
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+  }
+  function faceBoundary(mesh, fi) { // the face's outline as ordered loops of points
+    const cache = mesh.userData.bndCache || (mesh.userData.bndCache = new Map());
+    if (cache.has(fi)) return cache.get(fi);
+    const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index.array, { first, last } = mesh.userData.faces[fi];
+    const key = (v) => `${Math.round(P[3 * v] * 1e4)},${Math.round(P[3 * v + 1] * 1e4)},${Math.round(P[3 * v + 2] * 1e4)}`;
+    const count = new Map();
+    for (let t = first; t <= last; t++) for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+      const a = I[3 * t + i], b = I[3 * t + j], ka = key(a), kb = key(b), k = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+      const e = count.get(k); if (e) e.n++; else count.set(k, { n: 1, a, b, ka, kb });
+    }
+    const segs = [...count.values()].filter((e) => e.n === 1), at = new Map();
+    segs.forEach((s, i) => [s.ka, s.kb].forEach((k) => { if (!at.has(k)) at.set(k, []); at.get(k).push(i); }));
+    const used = new Set(), loops = [], pt = (v) => new THREE.Vector3().fromArray(P, 3 * v);
+    segs.forEach((s0, i0) => {
+      if (used.has(i0)) return;
+      used.add(i0);
+      const pts = [pt(s0.a), pt(s0.b)], start = s0.ka;
+      let k = s0.kb, closed = false;
+      for (let guard = 0; guard < segs.length; guard++) {
+        if (k === start) { pts.pop(); closed = true; break; }
+        const nx = (at.get(k) || []).find((j) => !used.has(j)); if (nx == null) break;
+        used.add(nx); const s = segs[nx], fwd = s.ka === k;
+        pts.push(pt(fwd ? s.b : s.a)); k = fwd ? s.kb : s.ka;
+      }
+      loops.push({ pts, closed });
+    });
+    cache.set(fi, loops);
+    return loops;
+  }
+  function circle3(a, b, c) { // circle through three points
+    const ab = b.clone().sub(a), ac = c.clone().sub(a), n = new THREE.Vector3().crossVectors(ab, ac), n2 = n.lengthSq();
+    if (n2 < 1e-18) return null;
+    const ctr = a.clone().add(new THREE.Vector3().crossVectors(n, ab).multiplyScalar(ac.lengthSq()).add(new THREE.Vector3().crossVectors(ac, n).multiplyScalar(ab.lengthSq())).multiplyScalar(1 / (2 * n2)));
+    return { c: ctr, n: n.normalize(), R: ctr.distanceTo(a) };
+  }
+  function findEdge(res, x, y) {
+    const mesh = res.hit.object, fi = faceIndexOf(mesh, res.hit.faceIndex); if (fi < 0) return null;
+    let best = null;
+    faceBoundary(mesh, fi).forEach((loop) => {
+      const s = loop.pts.map((p) => tapScreen(p, res.rect)), n = loop.pts.length;
+      for (let i = 0; i < (loop.closed ? n : n - 1); i++) {
+        if (loop.pts[i].distanceTo(loop.pts[(i + 1) % n]) < 1e-6) continue; // repeated mesh point
+        const d = segPx(x, y, s[i], s[(i + 1) % n]);
+        if (d <= EDGE_PX && (!best || d < best.d)) best = { d, loop, i };
+      }
+    });
+    return best ? growEdge(mesh, best.loop, best.i) : null;
+  }
+  function growEdge(mesh, { pts, closed }, i) {
+    const n = pts.length, at = (j) => (closed ? pts[((j % n) + n) % n] : j >= 0 && j < n ? pts[j] : null);
+    const size = mesh.geometry.boundingBox.getSize(new THREE.Vector3()).length(), tol = Math.max(2e-5 * size, 2e-4);
+    const A = at(i), B = at(i + 1), dir = B.clone().sub(A).normalize();
+    const offLine = (p) => { const d = p.clone().sub(A); return d.addScaledVector(dir, -d.dot(dir)).length(); };
+    const turn = (j) => { const p = at(j - 1), q = at(j), r = at(j + 1); return p && q && r ? q.clone().sub(p).normalize().angleTo(r.clone().sub(q).normalize()) : null; };
+    let j = i, k = i + 1;
+    while (k - j < n - 1 && at(j - 1) && offLine(at(j - 1)) < tol) j--;
+    while (k - j < n - 1 && at(k + 1) && offLine(at(k + 1)) < tol) k++;
+    const lineEdge = () => { const p0 = at(j), p1 = at(k), len = p0.distanceTo(p1); return { kind: "line", o: p0.clone(), u: p1.clone().sub(p0).normalize(), len, mesh }; };
+    if (k - j > 1) return lineEdge(); // collinear neighbours: a straight edge
+    // an arc turns a little at every point: grow while the points stay on one circle
+    const small = (a) => a != null && a > 0.002 && a < 0.6;
+    const third = small(turn(i + 1)) ? at(i + 2) : small(turn(i)) ? at(i - 1) : null;
+    const circ = third && circle3(A, B, third);
+    if (!circ) return lineEdge();
+    const onC = (p) => p && Math.abs(p.distanceTo(circ.c) - circ.R) < Math.max(tol, 2e-4 * circ.R) && Math.abs(p.clone().sub(circ.c).dot(circ.n)) < tol;
+    let s = i, e = i + 1;
+    while (e - s < n - 1 && onC(at(s - 1)) && small(turn(s))) s--;
+    while (e - s < n - 1 && onC(at(e + 1)) && small(turn(e))) e++;
+    if (e - s < 3) return lineEdge();
+    const arc = []; for (let m = s; m <= e; m++) arc.push(at(m).clone());
+    const full = closed && e - s >= n - 1;
+    const fit = circleIn(arc, circ.n) || { center: circ.c, R: circ.R }; // least squares on every arc point
+    const c = fit.center.clone().addScaledVector(circ.n, arc[0].clone().sub(fit.center).dot(circ.n)); // back in the arc's plane
+    return { kind: "circle", c, n: circ.n, R: fit.R, arc, full, mesh };
+  }
+  // where a tap lands on a guide: nearest point on the line / circle, or a snap point
+  function guidePoint(g, x, y, rect) {
+    const snaps = g.kind === "line"
+      ? [[g.o, "edge end"], [g.o.clone().addScaledVector(g.u, g.len), "edge end"], [g.o.clone().addScaledVector(g.u, g.len / 2), "edge middle"]]
+      : [[g.c, "circle centre"], ...(g.full ? [] : [[g.arc[0], "arc end"], [g.arc[g.arc.length - 1], "arc end"], [g.arc[g.arc.length >> 1], "arc middle"]])];
+    let snap = null;
+    snaps.forEach(([p, what]) => { const s = tapScreen(p, rect), d = Math.hypot(s.x - x, s.y - y); if (d <= SNAP_PX && (!snap || d < snap.d)) snap = { d, p, what }; });
+    if (snap) return { point: snap.p.clone(), at: snap.what };
+    raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1), camera);
+    const { origin: o, direction: d } = raycaster.ray;
+    if (g.kind === "line") {
+      const w = o.clone().sub(g.o), b = d.dot(g.u), den = 1 - b * b;
+      const t = den < 1e-9 ? 0 : (g.u.dot(w) - b * d.dot(w)) / den;
+      return { point: g.o.clone().addScaledVector(g.u, t), t };
+    }
+    const den = d.dot(g.n);
+    if (Math.abs(den) > 0.08) { // look at the circle's plane: radially out from the centre
+      const q = o.clone().addScaledVector(d, g.c.clone().sub(o).dot(g.n) / den).sub(g.c);
+      q.addScaledVector(g.n, -q.dot(g.n));
+      if (q.lengthSq() > 1e-12) return { point: g.c.clone().addScaledVector(q.normalize(), g.R) };
+    }
+    let best = null; // edge-on: the circle point nearest the tap on screen
+    circlePts(g, 180).forEach((p) => { const s = tapScreen(p, rect), dd = Math.hypot(s.x - x, s.y - y); if (!best || dd < best.dd) best = { dd, p }; });
+    return { point: best.p.clone() };
+  }
+  function circlePts(g, n) {
+    const [u, w] = basisOf(g.n);
+    return [...Array(n + 1)].map((_, i) => { const a = (i / n) * 2 * Math.PI; return g.c.clone().addScaledVector(u, g.R * Math.cos(a)).addScaledVector(w, g.R * Math.sin(a)); });
+  }
+  function guidePx(g, x, y, rect) { // screen distance from a tap to a guide
+    const pts = g.kind === "line" ? [g.o.clone().addScaledVector(g.u, -3 * modelRadius), g.o.clone().addScaledVector(g.u, g.len + 3 * modelRadius)] : circlePts(g, 96);
+    const s = pts.map((p) => tapScreen(p, rect));
+    let d = Infinity; for (let i = 0; i + 1 < s.length; i++) d = Math.min(d, segPx(x, y, s[i], s[i + 1]));
+    if (g.kind === "circle") { const c = tapScreen(g.c, rect); d = Math.min(d, Math.hypot(c.x - x, c.y - y)); }
+    return d;
+  }
+  // all distance marks are redrawn from picks: dots, guides, the edge itself and the measured line
+  function drawMarks() {
+    markGroup.children.slice().forEach((m) => { m.geometry.dispose(); m.material.dispose(); markGroup.remove(m); });
+    measureLine = null;
+    picks.forEach((pk) => {
+      const g = pk.guide;
+      if (g) {
+        const dash = new THREE.LineDashedMaterial({ color: markColor, dashSize: modelRadius * 0.025, gapSize: modelRadius * 0.018, depthTest: false, transparent: true, opacity: 0.85 });
+        const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(g.kind === "line"
+          ? [g.o.clone().addScaledVector(g.u, -3 * modelRadius), g.o.clone().addScaledVector(g.u, g.len + 3 * modelRadius)] : circlePts(g, 128)), dash);
+        gl.computeLineDistances(); gl.renderOrder = 8; markGroup.add(gl);
+        const el = new THREE.Line(new THREE.BufferGeometry().setFromPoints(g.kind === "line" ? [g.o, g.o.clone().addScaledVector(g.u, g.len)] : g.arc),
+          new THREE.LineBasicMaterial({ color: accentColor, depthTest: false, linewidth: 2 }));
+        el.renderOrder = 8; markGroup.add(el);
+        if (g.kind === "circle") { const m = new THREE.Mesh(dotGeo.clone(), new THREE.MeshBasicMaterial({ color: accentColor, depthTest: false })); m.position.copy(g.c); m.renderOrder = 10; m.userData.dot = true; m.scale.setScalar(0.6); markGroup.add(m); }
+      }
+      addDot(pk.point);
+    });
+    if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }
+    else { labelPos = null; label3d.hidden = true; }
+    requestRender();
+  }
+  const edgeStr = (g) => (g.kind === "line" ? `straight edge, ${fmtLen(g.len)} long` : `${g.full ? "circle" : "arc"} R ${num(g.R)} · Ø ${num(2 * g.R)} ${unit}`);
+  function whereOnGuide(pk) {
+    const g = pk.guide;
+    if (pk.at) return pk.at;
+    if (g.kind === "line") {
+      const t = pk.point.clone().sub(g.o).dot(g.u);
+      if (t >= -1e-6 && t <= g.len + 1e-6) return `on the edge, ${fmtLen(Math.min(t, g.len - t))} from its nearer end`;
+      return `${fmtLen(t < 0 ? -t : t - g.len)} beyond the end of the edge`;
+    }
+    return "on the circle";
+  }
+  function distTap(res, x, y) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const edge = res ? findEdge(res, x, y) : null;
+    // a tap along an existing guide slides that point (unless it is on another edge)
+    for (let i = picks.length - 1; i >= 0; i--) {
+      const g = picks[i].guide;
+      if (!g || guidePx(g, x, y, rect) > EDGE_PX) continue;
+      if (edge && !sameEdge(edge, g)) break;
+      const gp = guidePoint(g, x, y, rect);
+      picks[i].point = gp.point; picks[i].at = gp.at;
+      drawMarks(); distReadout(); return;
+    }
+    if (picks.length >= 2) { clearMarks(); }
+    if (!res) return;
+    if (edge) {
+      const gp = guidePoint(edge, x, y, rect);
+      picks.push({ point: gp.point, at: gp.at, guide: edge, face: null, mesh: edge.mesh });
+    } else {
+      const mesh = res.hit.object, fi = faceIndexOf(mesh, res.hit.faceIndex);
+      let f = fi >= 0 ? analyzeFace(mesh, fi) : null;
+      if (f && f.type === "cyl") f = holeGroup(mesh, fi, f);
+      picks.push({ point: snapPoint(res, x, y), face: f, mesh });
+    }
+    drawMarks(); distReadout();
+  }
+  function sameEdge(a, b) {
+    if (a.kind !== b.kind) return false;
+    if (a.kind === "line") { const w = a.o.clone().sub(b.o); w.addScaledVector(b.u, -w.dot(b.u)); return Math.abs(a.u.dot(b.u)) > 0.9999 && w.length() < 1e-3; }
+    return a.c.distanceTo(b.c) < 1e-3 && Math.abs(a.R - b.R) < 1e-3;
+  }
+
   function onTap(x, y) {
     if (!meshes.length || cmp) return; // comparing is view-only
     if (active.wire) { wireTap(x, y); return; }
     const res = pick(x, y);
-    if (!res) { if (mode !== "dist") { clearSelection(); showHint(); } return; }
+    if (mode === "dist") { distTap(res, x, y); return; }
+    if (!res) { clearSelection(); showHint(); return; }
     const mesh = res.hit.object, fi = faceIndexOf(mesh, res.hit.faceIndex);
     if (mode === "part") { selectMesh(mesh); partReadout(mesh); if (drawerOpen()) revealSelected(true); return; }
     let f = fi >= 0 ? analyzeFace(mesh, fi) : null;
     if (f && f.type === "cyl") f = holeGroup(mesh, fi, f);
     else if (f && f.type === "curved" && mode === "face") f = analyzeCurved(mesh, fi); // cone, sphere, ring fillet or freeform
-    if (mode === "face") { if (f) { highlightFace(mesh, f.faces || fi); currentFace = [mesh, f]; faceReadout(mesh, f); } return; }
-    // distance
-    if (picks.length >= 2) clearMarks();
-    const p = snapPoint(res, x, y);
-    picks.push({ point: p, face: f, mesh });
-    addDot(p);
-    if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }
-    distReadout();
-    requestRender();
+    if (mode === "face") { if (f) { highlightFace(mesh, f.faces || fi); currentFace = [mesh, f]; faceReadout(mesh, f); } }
   }
   let down = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
