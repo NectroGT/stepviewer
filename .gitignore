@@ -6,3 +6,5 @@ desktop/cadmpeg/
 tools/dxf-bundle/node_modules/
 tools/nx-bundle/cadmpeg-*/
 tools/nx-bundle/target/
+tools/cad-mcp/.venv/
+tools/cad-mcp/__pycache__/
