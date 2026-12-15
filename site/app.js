@@ -1214,7 +1214,7 @@
   }
 
   // ---------- readouts ----------
-  let detailsOpen = store.get("details", "0") === "1";
+  let detailsOpen = store.get("details", "1") === "1"; // details shown unless the user closed them
   function setReadout(html) {
     readout.innerHTML = html; readout.hidden = !html;
     const more = readout.querySelector("[data-more]");

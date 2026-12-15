@@ -254,7 +254,7 @@ button { font: inherit; color: inherit; }
 
 .readout {
   position: absolute; left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); bottom: 8px;
-  max-width: 460px; margin-inline: auto;
+  max-width: 600px; margin-inline: 0 auto; /* on the left, clear of the part in the middle */
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
   padding: 14px 10px 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px;
   touch-action: none; cursor: grab; /* the panel can be dragged (app.js) */
