@@ -32,12 +32,6 @@ In Face / hole mode, a flat face shows its length × width beside its area. The 
 plane, as the smallest rectangle around it, so a face at an angle reads its true size. A round flat face shows its
 diameter instead.
 
-In Distance mode, tapping near an edge (within about 18 px) picks the edge and draws a dashed guide. A straight
-edge's guide runs on past its ends, and an arc's guide is its whole circle with the centre marked. Taps along the
-guide slide the point, snapping to the edge's ends, its middle and the circle centre; a tap elsewhere sets the
-next point. Besides point to point, the readout gives the distance square to a guide line, the angle between two
-edges, and distances to circle centres. Edges are traced from each face's boundary in the mesh.
-
 ## Privacy
 
 - Files you open are read and processed inside your browser. Nothing is uploaded.
