@@ -1267,7 +1267,7 @@
     return {
       part: "Tap a part to see its size. Drag to turn, pinch to zoom, two fingers to pan.",
       face: "Tap a face to see its size, or a hole to get its diameter.",
-      dist: "Tap two points. Corners snap. Tap two flat faces for thickness, two holes for centre distance, or both sides of one hole for its diameter.",
+      dist: "Tap two points. Corners snap. Tap two flat faces for thickness, or two holes for centre distance.",
     }[m];
   }
   function showHint() {
@@ -1397,23 +1397,16 @@
       if (gap > 1e-4) special = ["Face to face (parallel)", gap]; // same plane: fall back to point to point
     } else if (fa && fb && fa.type === "cyl" && fb.type === "cyl" && Math.abs(fa.axis.dot(fb.axis)) > 0.9995) {
       const w = fb.center.clone().sub(fa.center); w.addScaledVector(fa.axis, -w.dot(fa.axis));
-      const R = Math.max(fa.radius, fb.radius), what = (f) => (f.inner ? "Hole" : "Shaft");
-      if (w.length() > Math.max(0.002 * R, 0.01)) special = ["Centre to centre", w.length()];
-      // same axis: both taps on one hole or shaft (or its split halves) give its diameter, not a
-      // chord that depends on where the taps landed; a counterbore and its hole give the step
-      else if (Math.abs(fa.radius - fb.radius) <= Math.max(0.001 * R, 0.003)) special = [`${what(fa)} diameter`, fa.radius + fb.radius, "Ø"];
-      else special = ["Radial step", Math.abs(fa.radius - fb.radius), null,
-        [[`${what(fa)} Ø (point 1)`, fmtLen(2 * fa.radius)], [`${what(fb)} Ø (point 2)`, fmtLen(2 * fb.radius)]]];
+      special = ["Centre to centre", w.length()];
     } else if (fa && fb && ((fa.type === "cyl" && fb.type === "plane") || (fa.type === "plane" && fb.type === "cyl"))) {
       const cy = fa.type === "cyl" ? fa : fb, pl = fa.type === "plane" ? fa : fb;
       if (Math.abs(cy.axis.dot(pl.normal)) < 0.0005) special = ["Hole centre to face", Math.abs(cy.center.clone().sub(pl.point).dot(pl.normal))];
     }
     const pp = dv.length();
-    const pre = special && special[2] ? special[2] : "";
-    label3d.textContent = pre + fmtLen(special ? special[1] : pp, unit === "in" ? 4 : 2);
+    label3d.textContent = fmtLen(special ? special[1] : pp, unit === "in" ? 4 : 2);
     setReadout(`${head("Distance", special ? special[0] : "Point to point")}
-      <div class="big">${pre}${fmtLen(special ? special[1] : pp)}</div>
-      <dl class="kv">${special ? (special[3] || []).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("") + `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}
+      <div class="big">${fmtLen(special ? special[1] : pp)}</div>
+      <dl class="kv">${special ? `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}
       <dt>ΔX</dt><dd>${fmtLen(Math.abs(dv.x))}</dd><dt>ΔY</dt><dd>${fmtLen(Math.abs(dv.y))}</dd><dt>ΔZ</dt><dd>${fmtLen(Math.abs(dv.z))}</dd></dl>`);
   }
 
@@ -1453,12 +1446,6 @@
     // distance
     if (picks.length >= 2) clearMarks();
     const p = snapPoint(res, x, y);
-    // A tap inside a triangle of a hole or shaft wall sits slightly inside the true circle (the wall
-    // is drawn as flat strips): put it back on the circle so point to point isn't short.
-    if (f && f.type === "cyl") {
-      const d = p.clone().sub(f.center), along = d.dot(f.axis); d.addScaledVector(f.axis, -along);
-      if (d.length() > 1e-9) p.copy(f.center).addScaledVector(f.axis, along).addScaledVector(d.normalize(), f.radius);
-    }
     picks.push({ point: p, face: f, mesh });
     addDot(p);
     if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }

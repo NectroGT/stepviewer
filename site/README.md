@@ -32,11 +32,6 @@ In Face / hole mode, a flat face shows its length × width beside its area. The 
 plane, as the smallest rectangle around it, so a face at an angle reads its true size. A round flat face shows its
 diameter instead.
 
-In Distance mode, two taps on the same hole or shaft give its diameter from the fitted circle, wherever on the
-wall the taps land, rather than the chord between them. Taps on two coaxial round faces (a counterbore and its
-hole, or a step on a shaft) give the radial step between them. A tap on a hole or shaft wall is moved onto the true
-circle first, because the wall is drawn as flat strips that sit slightly inside it.
-
 ## Privacy
 
 - Files you open are read and processed inside your browser. Nothing is uploaded.
