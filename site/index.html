@@ -254,7 +254,7 @@ button { font: inherit; color: inherit; }
 
 .readout {
   position: absolute; left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); bottom: 8px;
-  max-width: 600px; margin-inline: 0 auto; /* on the left, clear of the part in the middle */
+  max-width: 400px; margin-inline: 0 auto; /* on the left, clear of the part in the middle */
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
   padding: 14px 10px 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px;
   touch-action: none; cursor: grab; /* the panel can be dragged (app.js) */
@@ -300,7 +300,7 @@ button { font: inherit; color: inherit; }
 /* parts drawer */
 .scrim { position: fixed; inset: 0; background: rgba(8, 12, 16, .4); z-index: 20; }
 .drawer {
-  position: fixed; top: 0; bottom: 0; left: 0; width: min(80vw, 300px); z-index: 21;
+  position: fixed; top: 0; bottom: 0; left: 0; width: min(88vw, 380px); z-index: 21;
   background: var(--surface); border-right: 1px solid var(--line); box-shadow: var(--shadow);
   display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); /* header, tools, default material, parts list */
   padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
