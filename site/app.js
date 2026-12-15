@@ -1267,7 +1267,7 @@
     return {
       part: "Tap a part to see its size. Drag to turn, pinch to zoom, two fingers to pan.",
       face: "Tap a face to see its size, or a hole to get its diameter.",
-      dist: "Tap two points. Corners snap. Two flat faces give thickness or angle, two holes centre distance, a hole and a face or corner the distance from the hole centre.",
+      dist: "Tap two points. Corners snap. Tap two flat faces for thickness, two holes for centre distance, or both sides of one hole for its diameter.",
     }[m];
   }
   function showHint() {
@@ -1388,65 +1388,33 @@
       setReadout(`${head("Distance", "Point 1 set")}<div class="hint">Tap the second point.</div>`);
       return;
     }
-    const m = distMeasure(picks[0], picks[1]);
-    const deg = (a) => `${a.toFixed(2)}°`;
-    label3d.textContent = m.angle != null ? deg(m.angle) : fmtLen(m.len, unit === "in" ? 4 : 2);
-    const dv = m.vec;
-    setReadout(`${head("Distance", m.what)}
-      <div class="big">${m.angle != null ? deg(m.angle) : fmtLen(m.len)}</div>
-      <dl class="kv">${m.rows.map(([k, v]) => `<dt>${k}</dt><dd>${typeof v === "number" ? fmtLen(v) : v}</dd>`).join("")}
-      ${dv ? `<dt>ΔX</dt><dd>${fmtLen(Math.abs(dv.x))}</dd><dt>ΔY</dt><dd>${fmtLen(Math.abs(dv.y))}</dd><dt>ΔZ</dt><dd>${fmtLen(Math.abs(dv.z))}</dd>` : ""}</dl>`);
-  }
-  // What two taps measure, from the faces under them. ΔX/ΔY/ΔZ follow the measurement (for
-  // centre to centre it is the offset between the two axes, not between the tapped points).
-  function distMeasure(A, B) {
-    const dv = B.point.clone().sub(A.point), pp = dv.length();
-    const pt = { what: "Point to point", len: pp, vec: dv, rows: [] };
-    const fa = A.face, fb = B.face, ptRow = ["Point to point", pp];
-    const deg = (c) => THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.max(-1, c))));
-    const feat = (f) => f.type === "cone" ? (f.inner ? "Countersink" : "Chamfer") : f.type === "torus" ? "Fillet" : f.inner ? "Hole" : "Shaft";
-    // has a centre line; a cone or ring that covers only a small arc (a variable fillet fitted as a
-    // cone) has no real one
-    const round = (f) => f && f.axis && f.center && (f.type === "cyl" || (/^(cone|torus)$/.test(f.type) && f.sweep >= 180));
-    // offset from a cylinder's axis to a point, square to the axis
-    const fromAxis = (cy, p) => { const w = p.clone().sub(cy.center); return w.addScaledVector(cy.axis, -w.dot(cy.axis)); };
-    if (fa && fb && fa.type === "plane" && fb.type === "plane") {
-      const c = fa.normal.dot(fb.normal);
-      if (Math.abs(c) > 0.9995) {
-        const gap = fb.point.clone().sub(fa.point).dot(fa.normal);
-        if (Math.abs(gap) < 1e-4) return pt; // same plane: point to point
-        return { what: "Face to face (parallel)", len: Math.abs(gap), vec: fa.normal.clone().multiplyScalar(gap), rows: [ptRow] };
-      }
-      const a = deg(c); // angle between the face normals = how far one face is tipped from the other
-      return { what: "Angle between faces", angle: a, vec: dv, rows: [["Faces meet at", `${(180 - a).toFixed(2)}° (inside angle)`], ptRow] };
+    const [A, B] = picks;
+    const dv = B.point.clone().sub(A.point);
+    let special = null;
+    const fa = A.face, fb = B.face;
+    if (fa && fb && fa.type === "plane" && fb.type === "plane" && Math.abs(fa.normal.dot(fb.normal)) > 0.9995) {
+      const gap = Math.abs(fb.point.clone().sub(fa.point).dot(fa.normal));
+      if (gap > 1e-4) special = ["Face to face (parallel)", gap]; // same plane: fall back to point to point
+    } else if (fa && fb && fa.type === "cyl" && fb.type === "cyl" && Math.abs(fa.axis.dot(fb.axis)) > 0.9995) {
+      const w = fb.center.clone().sub(fa.center); w.addScaledVector(fa.axis, -w.dot(fa.axis));
+      const R = Math.max(fa.radius, fb.radius), what = (f) => (f.inner ? "Hole" : "Shaft");
+      if (w.length() > Math.max(0.002 * R, 0.01)) special = ["Centre to centre", w.length()];
+      // same axis: both taps on one hole or shaft (or its split halves) give its diameter, not a
+      // chord that depends on where the taps landed; a counterbore and its hole give the step
+      else if (Math.abs(fa.radius - fb.radius) <= Math.max(0.001 * R, 0.003)) special = [`${what(fa)} diameter`, fa.radius + fb.radius, "Ø"];
+      else special = ["Radial step", Math.abs(fa.radius - fb.radius), null,
+        [[`${what(fa)} Ø (point 1)`, fmtLen(2 * fa.radius)], [`${what(fb)} Ø (point 2)`, fmtLen(2 * fb.radius)]]];
+    } else if (fa && fb && ((fa.type === "cyl" && fb.type === "plane") || (fa.type === "plane" && fb.type === "cyl"))) {
+      const cy = fa.type === "cyl" ? fa : fb, pl = fa.type === "plane" ? fa : fb;
+      if (Math.abs(cy.axis.dot(pl.normal)) < 0.0005) special = ["Hole centre to face", Math.abs(cy.center.clone().sub(pl.point).dot(pl.normal))];
     }
-    if (round(fa) && round(fb)) {
-      const c = Math.abs(fa.axis.dot(fb.axis));
-      if (c > 0.9995) {
-        const w = fromAxis(fa, fb.center);
-        if (w.length() < 1e-4) return pt; // same axis (counterbore and its hole)
-        return { what: "Centre to centre", len: w.length(), vec: w, rows: [ptRow] };
-      }
-      return { what: "Angle between axes", angle: deg(c), vec: dv, rows: [ptRow] };
-    }
-    const cy = round(fa) ? fa : round(fb) ? fb : null;
-    if (!cy) return pt;
-    const other = cy === fa ? B : A, of = other.face;
-    if (of && of.type === "plane") {
-      const c = Math.abs(cy.axis.dot(of.normal));
-      if (c < 0.0005) { // axis runs along the face: how far the centre sits from it
-        const d = of.point.clone().sub(cy.center).dot(of.normal);
-        return { what: `${feat(cy)} centre to face`, len: Math.abs(d), vec: of.normal.clone().multiplyScalar(d), rows: [ptRow] };
-      }
-      if (c < 0.9995) { // a hole drilled at an angle to the face
-        const w = fromAxis(cy, other.point);
-        return { what: `${feat(cy)} axis to face`, angle: 90 - deg(c), vec: null,
-          rows: [["Axis tipped from square", `${deg(c).toFixed(2)}°`], [`${feat(cy)} centre to point`, w.length()], ptRow] };
-      }
-    }
-    // axis square to the face, or a corner / curved face: distance from the hole centre to the point
-    const w = fromAxis(cy, other.point);
-    return { what: `${feat(cy)} centre to point`, len: w.length(), vec: w, rows: [...(cy.type === "cyl" ? [["Ø", fmtLen(2 * cy.radius)]] : []), ptRow] };
+    const pp = dv.length();
+    const pre = special && special[2] ? special[2] : "";
+    label3d.textContent = pre + fmtLen(special ? special[1] : pp, unit === "in" ? 4 : 2);
+    setReadout(`${head("Distance", special ? special[0] : "Point to point")}
+      <div class="big">${pre}${fmtLen(special ? special[1] : pp)}</div>
+      <dl class="kv">${special ? (special[3] || []).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("") + `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}
+      <dt>ΔX</dt><dd>${fmtLen(Math.abs(dv.x))}</dd><dt>ΔY</dt><dd>${fmtLen(Math.abs(dv.y))}</dd><dt>ΔZ</dt><dd>${fmtLen(Math.abs(dv.z))}</dd></dl>`);
   }
 
   // ---------- tapping ----------
@@ -1480,11 +1448,17 @@
     if (mode === "part") { selectMesh(mesh); partReadout(mesh); if (drawerOpen()) revealSelected(true); return; }
     let f = fi >= 0 ? analyzeFace(mesh, fi) : null;
     if (f && f.type === "cyl") f = holeGroup(mesh, fi, f);
-    else if (f && f.type === "curved") f = analyzeCurved(mesh, fi); // cone, sphere, ring fillet or freeform
+    else if (f && f.type === "curved" && mode === "face") f = analyzeCurved(mesh, fi); // cone, sphere, ring fillet or freeform
     if (mode === "face") { if (f) { highlightFace(mesh, f.faces || fi); currentFace = [mesh, f]; faceReadout(mesh, f); } return; }
     // distance
     if (picks.length >= 2) clearMarks();
     const p = snapPoint(res, x, y);
+    // A tap inside a triangle of a hole or shaft wall sits slightly inside the true circle (the wall
+    // is drawn as flat strips): put it back on the circle so point to point isn't short.
+    if (f && f.type === "cyl") {
+      const d = p.clone().sub(f.center), along = d.dot(f.axis); d.addScaledVector(f.axis, -along);
+      if (d.length() > 1e-9) p.copy(f.center).addScaledVector(f.axis, along).addScaledVector(d.normalize(), f.radius);
+    }
     picks.push({ point: p, face: f, mesh });
     addDot(p);
     if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }
