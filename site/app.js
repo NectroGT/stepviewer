@@ -2428,7 +2428,8 @@
     if (e.target.closest("[data-dismiss]")) { if (docs.length) done(); else showStart(); }
   });
 
-  // first screen: nothing loaded yet
+  // first screen: nothing loaded yet. The tutorial is a Claude Doc; the link only opens it in a new tab.
+  const TUTORIAL_URL = "https://claude.ai/artifact/VXJe4XB7MGGuBwqECgXLDq";
   function showStart() {
     setReadout("");
     busy(`<img class="start-icon" src="icons/logo-160.png" alt="" width="80" height="80">
@@ -2439,7 +2440,8 @@
         <dt>Meshes</dt><dd>STL, OBJ, 3MF, glTF / GLB</dd>
         <dt>Drawings</dt><dd>DXF (2D and 3D)</dd>
       </dl>
-      <button class="btn primary start-btn" type="button" data-open>Choose files</button>`);
+      <button class="btn primary start-btn" type="button" data-open>Choose files</button>
+      <a class="start-help" href="${TUTORIAL_URL}" target="_blank" rel="noopener noreferrer">How to use the viewer</a>`);
   }
 
   // ?open=/path/part.step (repeatable): open files from this same site, so a link can open a model
