@@ -102,6 +102,7 @@
   let mode = "part";
   let selected = [], selectedGroup = null, faceOverlays = [];
   let picks = [];
+  let cands = null; // Distance: points offered on the tapped face { mesh, fi, list, x, y }
   let currentFace = null;
   let currentPocket = null; // [mesh, pocket] shown in Pocket mode
   let measureLine = null, labelPos = null;
@@ -1052,7 +1053,7 @@
   }
   function clearMarks() {
     markGroup.children.slice().forEach((m) => { m.geometry.dispose(); m.material.dispose(); markGroup.remove(m); });
-    measureLine = null; labelPos = null; label3d.hidden = true; picks = [];
+    measureLine = null; labelPos = null; label3d.hidden = true; picks = []; cands = null;
     requestRender();
   }
   const dotGeo = new THREE.SphereGeometry(1, 16, 12);
@@ -1123,7 +1124,7 @@
       part: "Tap a part to see its size. Drag to turn, pinch to zoom, two fingers to pan.",
       face: "Tap a face to see its size, or a hole to get its diameter.",
       pocket: "Tap the floor of a pocket to see the area to mill, its depth and the volume to remove.",
-      dist: "Tap two points. Corners snap. Tap two flat faces for thickness, or two holes for centre distance.",
+      dist: "Tap a face to show its points (centres, corners, midpoints, quadrants), then tap a point. Do it twice. Tapping the same spot again measures from exactly there.",
     }[m];
   }
   function showHint() {
@@ -1241,13 +1242,13 @@
 
   function distReadout() {
     if (picks.length === 1) {
-      setReadout(`${head("Distance", "Point 1 set")}<div class="hint">Tap the second point.</div>`);
+      setReadout(`${head("Distance", picks[0].pt ? pointLabel(picks[0].pt) + " set" : "Point 1 set")}<div class="hint">Tap the second point.</div>`);
       return;
     }
     const [A, B] = picks;
     const dv = B.point.clone().sub(A.point);
     let special = null;
-    const fa = A.face, fb = B.face;
+    const fa = A.pt || B.pt ? null : A.face, fb = A.pt || B.pt ? null : B.face; // chosen points: measure between them
     if (fa && fb && fa.type === "plane" && fb.type === "plane" && Math.abs(fa.normal.dot(fb.normal)) > 0.9995) {
       const gap = Math.abs(fb.point.clone().sub(fa.point).dot(fa.normal));
       if (gap > 1e-4) special = ["Face to face (parallel)", gap]; // same plane: fall back to point to point
@@ -1262,7 +1263,7 @@
     label3d.textContent = fmtLen(special ? special[1] : pp, unit === "in" ? 4 : 2);
     setReadout(`${head("Distance", special ? special[0] : "Point to point")}
       <div class="big">${fmtLen(special ? special[1] : pp)}</div>
-      <dl class="kv">${special ? `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}
+      <dl class="kv">${A.pt || B.pt ? `<dt>From</dt><dd>${A.pt ? pointLabel(A.pt) : "tapped point"}</dd><dt>To</dt><dd>${B.pt ? pointLabel(B.pt) : "tapped point"}</dd>` : ""}${special ? `<dt>Point to point</dt><dd>${fmtLen(pp)}</dd>` : ""}
       <dt>ΔX</dt><dd>${fmtLen(Math.abs(dv.x))}</dd><dt>ΔY</dt><dd>${fmtLen(Math.abs(dv.y))}</dd><dt>ΔZ</dt><dd>${fmtLen(Math.abs(dv.z))}</dd></dl>`);
   }
 
@@ -1300,6 +1301,7 @@
         else if (o !== fi) { nb[o].add(fi); nb[fi].add(o); owner.set(key, [o, fi]); }
       }
     });
+    mesh.userData.pointOwners = owner; // point key -> face, or faces where two or more meet
     return (mesh.userData.faceNbrs = nb);
   }
   function spanAlong(mesh, fi, n) { // a face's height range along n, and how far its normals turn towards / away from n
@@ -1474,6 +1476,200 @@
     highlightFace(mesh, p.faces); currentPocket = [mesh, p]; pocketReadout(mesh, p);
   }
 
+  // ---------- points to measure between (Distance) ----------
+  // Tapping a face in Distance mode offers its points as dots: centres of holes, bosses and arcs
+  // (at both ends of a hole; for flat faces, of each round edge), corners (where three or more
+  // faces meet, or where the outline turns), midpoints of straight edges and the quadrant points of
+  // circles (0°, 90°, 180°, 270° from the model's X axis). Mesh points lie on the true edges, so the
+  // centres come from circle fits that are exact for a circular edge.
+  function outlineLoops(mesh, fis) { // a face's (or faces') outline as loops of mesh points, in order
+    const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index.array, pk = posKey(mesh);
+    const edges = new Map(), pt = new Map();
+    fis.forEach((j) => {
+      const { first, last } = mesh.userData.faces[j];
+      for (let t = first; t <= last; t++) for (let m = 0; m < 3; m++) {
+        const va = I[3 * t + m], vb = I[3 * t + (m + 1) % 3];
+        const ka = pk(P[3 * va], P[3 * va + 1], P[3 * va + 2]), kb = pk(P[3 * vb], P[3 * vb + 1], P[3 * vb + 2]);
+        if (!pt.has(ka)) pt.set(ka, new THREE.Vector3().fromArray(P, 3 * va));
+        const ek = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+        if (edges.has(ek)) edges.delete(ek); else edges.set(ek, [ka, kb]);
+      }
+    });
+    const next = new Map(); edges.forEach(([ka, kb]) => next.set(ka, kb));
+    const loops = [];
+    while (next.size) {
+      const start = next.keys().next().value, loop = [];
+      let k = start;
+      while (next.has(k)) { loop.push(k); const n = next.get(k); next.delete(k); k = n; if (k === start) break; }
+      if (loop.length >= 2) loops.push(loop.map((key) => ({ k: key, p: pt.get(key) })));
+    }
+    return loops;
+  }
+  function pointNormals(mesh) { // point key -> [[face, surface normal there], ...]
+    if (mesh.userData.pointNormals) return mesh.userData.pointNormals;
+    const P = mesh.geometry.attributes.position.array, N = mesh.geometry.attributes.normal.array, I = mesh.geometry.index.array, pk = posKey(mesh), m = new Map();
+    mesh.userData.faces.forEach(({ first, last }, j) => {
+      const seen = new Set();
+      for (let k = 3 * first; k < 3 * (last + 1); k++) {
+        const v = I[k]; if (seen.has(v)) continue; seen.add(v);
+        const key = pk(P[3 * v], P[3 * v + 1], P[3 * v + 2]);
+        if (!m.has(key)) m.set(key, []);
+        m.get(key).push([j, new THREE.Vector3().fromArray(N, 3 * v).normalize()]);
+      }
+    });
+    return (mesh.userData.pointNormals = m);
+  }
+  function quadDirs(axis) { // the model's X (or Y) axis turned square to the circle, and 90° on
+    const ref = Math.abs(axis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const u = ref.addScaledVector(axis, -ref.dot(axis)).normalize(), w = new THREE.Vector3().crossVectors(axis, u);
+    return [u, w, u.clone().negate(), w.clone().negate()];
+  }
+  const PT_RANK = { centre: 0, corner: 1, quad: 2, mid: 3 };
+  function pointLabel(c) {
+    if (c.kind === "centre") return `${c.arc ? "Arc centre R" + num(c.r) : "Centre Ø" + num(2 * c.r)}`;
+    return { corner: "Corner", quad: "Quadrant", mid: "Midpoint" }[c.kind];
+  }
+  function snapPoints(mesh, fi) {
+    const cache = mesh.userData.snapCache || (mesh.userData.snapCache = new Map());
+    if (cache.has(fi)) return cache.get(fi);
+    const f0 = analyzeFace(mesh, fi), out = new Map(), pk = posKey(mesh);
+    const add = (p, kind, extra) => {
+      const k = pk(Math.round(p.x * 1000) / 1000, Math.round(p.y * 1000) / 1000, Math.round(p.z * 1000) / 1000), old = out.get(k);
+      if (old && kind === "centre" && old.kind === "centre") { old.span += extra.span; return; } // one circle split in pieces
+      if (!old || PT_RANK[kind] < PT_RANK[old.kind]) out.set(k, { p, kind, ...extra });
+    };
+    const owners = (faceNeighbours(mesh), mesh.userData.pointOwners);
+    let fis = [fi];
+    if (f0.type === "cyl") {
+      const g = holeGroup(mesh, fi, f0), pts = [];
+      fis = g.faces;
+      fis.forEach((j) => analyzeFace(mesh, j).verts.forEach((v) => pts.push(new THREE.Vector3().fromArray(mesh.geometry.attributes.position.array, 3 * v))));
+      for (const s of [-1, 1]) {
+        const c = g.center.clone().addScaledVector(g.axis, s * g.length / 2);
+        add(c, "centre", { r: g.radius, span: THREE.MathUtils.degToRad(g.sweep) });
+        for (const d of quadDirs(g.axis)) {
+          const q = c.clone().addScaledVector(d, g.radius);
+          if (pts.some((p) => p.distanceTo(q) < 0.25 * g.radius)) add(q, "quad");
+        }
+      }
+    }
+    // Where three or more faces meet, it is a corner only if the faces beside this one meet at an
+    // angle there: a smooth join (a hole's two halves, pieces of one curved wall) is not.
+    const pn = pointNormals(mesh), cosSmooth = Math.cos(THREE.MathUtils.degToRad(5));
+    const flat = f0.type === "plane" ? f0.normal : null; // on a flat face, compare the normals across it only
+    const smooth = (key) => {
+      const ns = (pn.get(key) || []).filter(([j]) => !fis.includes(j)).map(([, nv]) => (flat ? nv.clone().addScaledVector(flat, -nv.dot(flat)).normalize() : nv));
+      return ns.every((nv) => nv.dot(ns[0]) > cosSmooth);
+    };
+    // a round edge of a flat face: the face beside it is a cylinder, cone, sphere or ring
+    const roundBeside = (pts) => {
+      const o = owners.get(pk(pts[pts.length >> 1].x, pts[pts.length >> 1].y, pts[pts.length >> 1].z));
+      return (Array.isArray(o) ? o : [o]).some((j) => j != null && !fis.includes(j) && (analyzeFace(mesh, j).type === "cyl" || ["cone", "sphere", "torus"].includes(analyzeCurved(mesh, j).type)));
+    };
+    const normal = f0.type === "plane" ? f0.normal : null, cosTurn = Math.cos(THREE.MathUtils.degToRad(20));
+    outlineLoops(mesh, fis).forEach((loop) => {
+      const n = loop.length;
+      if (n < 3) return;
+      // edge ends: where three or more faces meet; corners: those where the outline turns
+      const sharp = loop.map((v, i) => {
+        const o = owners.get(v.k);
+        if (Array.isArray(o) && o.length >= 3 && !smooth(v.k)) return true; // faces meet at an angle here
+        const a = loop[(i - 1 + n) % n].p, b = loop[(i + 1) % n].p;
+        return v.p.clone().sub(a).normalize().dot(b.clone().sub(v.p).normalize()) < cosTurn; // the outline turns
+      });
+      const brk = loop.map((v, i) => { const o = owners.get(v.k); return sharp[i] || (Array.isArray(o) && o.length >= 3); });
+      if (f0.type !== "cyl") loop.forEach((v, i) => { if (sharp[i]) add(v.p, "corner"); });
+      if (f0.type === "cyl") return; // its centres and quadrants are above
+      const starts = brk.map((b, i) => (b ? i : -1)).filter((i) => i >= 0);
+      const runs = [];
+      if (!starts.length) runs.push({ pts: loop.map((v) => v.p), closed: true });
+      else starts.forEach((s, m) => {
+        const e = starts[(m + 1) % starts.length], pts = [];
+        for (let i = s; ; i = (i + 1) % n) { pts.push(loop[i].p); if (i === e && pts.length > 1) break; }
+        runs.push({ pts, closed: false });
+      });
+      runs.forEach(({ pts, closed }) => {
+        if (pts.length < 2) return;
+        const A = pts[0], B = pts[pts.length - 1], L = A.distanceTo(B);
+        if (!closed) {
+          const dir = B.clone().sub(A).normalize();
+          const dev = Math.max(...pts.map((p) => { const d = p.clone().sub(A); return d.addScaledVector(dir, -d.dot(dir)).length(); }));
+          if (L > 1e-6 && dev < Math.max(1e-4 * L, 1e-4)) { add(A.clone().add(B).multiplyScalar(0.5), "mid"); return; } // straight edge
+        }
+        if (!normal || pts.length < 3 || !roundBeside(pts)) return;
+        const c = circleIn(pts, normal);
+        if (!c || !(c.res < Math.max(1e-4 * c.R, 5e-4))) return; // not a circular edge
+        // angles walked along the run: its span, and which quadrant points lie on it
+        const [u, w] = basisOf(normal), ang = [];
+        let prev = null, acc = 0;
+        pts.forEach((p) => { const d = p.clone().sub(c.center), t = Math.atan2(d.dot(w), d.dot(u)); if (prev != null) { let dt = t - prev; dt -= 2 * Math.PI * Math.round(dt / (2 * Math.PI)); acc += dt; } else acc = t; prev = t; ang.push(acc); });
+        const lo = Math.min(...ang), hi = Math.max(...ang);
+        add(c.center, "centre", { r: c.R, span: closed ? 2 * Math.PI : hi - lo });
+        quadDirs(normal).forEach((d) => {
+          const t = Math.atan2(d.dot(w), d.dot(u));
+          if (closed || [-1, 0, 1].some((k) => t + 2 * Math.PI * k >= lo - 1e-6 && t + 2 * Math.PI * k <= hi + 1e-6)) add(c.center.clone().addScaledVector(d, c.R), "quad");
+        });
+      });
+    });
+    let list = [...out.values()];
+    list = list.filter((c) => c.kind !== "centre" || c.span > THREE.MathUtils.degToRad(40)); // a slight curve: its centre is no use
+    list.forEach((c) => { if (c.kind === "centre") c.arc = c.span < Math.PI; }); // a hole cut into by a slot is still a hole
+    if (list.length > 300) list = list.filter((c) => c.kind === "centre" || c.kind === "corner"); // a busy face: keep the main points
+    list.fis = fis;
+    cache.set(fi, list);
+    return list;
+  }
+  function screenOf(p) {
+    const r = renderer.domElement.getBoundingClientRect(), s = p.clone().project(camera);
+    return [(s.x + 1) / 2 * r.width + r.left, (1 - s.y) / 2 * r.height + r.top];
+  }
+  function nearestPoint(list, x, y, px) {
+    let best = null, bd = px;
+    list.forEach((c) => { const [sx, sy] = screenOf(c.p), d = Math.hypot(sx - x, sy - y); if (d < bd) { bd = d; best = c; } });
+    return best;
+  }
+  function clearCands() {
+    markGroup.children.filter((m) => m.userData.cand).forEach((m) => { m.material.dispose(); markGroup.remove(m); });
+    cands = null;
+  }
+  function showCands(mesh, fi, list, x, y) {
+    clearCands(); clearSelection();
+    highlightFace(mesh, list.fis || [fi]); // the face whose points are offered
+    cands = { mesh, fi, list, x, y };
+    list.forEach((c) => {
+      const m = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: accentColor, depthTest: false, transparent: true, opacity: 0.85 }));
+      m.position.copy(c.p); m.renderOrder = 11; m.userData.dot = true; m.userData.cand = true;
+      markGroup.add(m);
+    });
+    const kinds = ["centre", "corner", "mid", "quad"].map((k) => [k, list.filter((c) => c.kind === k).length]).filter(([, n]) => n);
+    const names = { centre: "centre", corner: "corner", mid: "midpoint", quad: "quadrant" };
+    setReadout(`${head("Distance", picks.length === 1 ? "Pick point 2" : "Pick point 1")}
+      <div class="hint">Tap a dot: ${kinds.map(([k, n]) => `${n} ${names[k]}${n > 1 ? "s" : ""}`).join(", ")} on this face. Or tap the same spot again to measure from exactly there.</div>`);
+    requestRender();
+  }
+  function pickPoint(p, c, f, mesh) {
+    clearCands(); clearSelection();
+    if (picks.length >= 2) clearMarks();
+    picks.push({ point: p.clone(), face: f, mesh, pt: c });
+    addDot(p);
+    if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }
+    distReadout();
+    requestRender();
+  }
+  function distTap(res, x, y, mesh, fi, f) {
+    const free = () => pickPoint(snapPoint(res, x, y), null, f, mesh);
+    if (cands) {
+      const c = nearestPoint(cands.list, x, y, 24);
+      if (c) { pickPoint(c.p, c, f, mesh); return; }
+      if (Math.hypot(x - cands.x, y - cands.y) < 14) { free(); return; } // same spot again: as tapped
+    }
+    const list = fi >= 0 ? snapPoints(mesh, fi) : [];
+    const c = nearestPoint(list, x, y, 14);
+    if (c) { pickPoint(c.p, c, f, mesh); return; } // right on a point: take it
+    if (!list.length) { free(); return; }
+    showCands(mesh, fi, list, x, y);
+  }
+
   // ---------- tapping ----------
   const raycaster = new THREE.Raycaster();
   function pick(clientX, clientY) {
@@ -1500,7 +1696,7 @@
     if (!meshes.length || cmp) return; // comparing is view-only
     if (active.wire) { wireTap(x, y); return; }
     const res = pick(x, y);
-    if (!res) { if (mode !== "dist") { clearSelection(); showHint(); } return; }
+    if (!res) { if (mode !== "dist") { clearSelection(); showHint(); } else if (cands) { clearCands(); clearSelection(); if (picks.length) distReadout(); else showHint(); requestRender(); } return; }
     const mesh = res.hit.object, fi = faceIndexOf(mesh, res.hit.faceIndex);
     if (mode === "part") { selectMesh(mesh); partReadout(mesh); if (drawerOpen()) revealSelected(true); return; }
     if (mode === "pocket") { pocketTap(mesh, fi); return; }
@@ -1508,14 +1704,7 @@
     if (f && f.type === "cyl") f = holeGroup(mesh, fi, f);
     else if (f && f.type === "curved" && mode === "face") f = analyzeCurved(mesh, fi); // cone, sphere, ring fillet or freeform
     if (mode === "face") { if (f) { highlightFace(mesh, f.faces || fi); currentFace = [mesh, f]; faceReadout(mesh, f); } return; }
-    // distance
-    if (picks.length >= 2) clearMarks();
-    const p = snapPoint(res, x, y);
-    picks.push({ point: p, face: f, mesh });
-    addDot(p);
-    if (picks.length === 2) { addLine(picks[0].point, picks[1].point); labelPos = picks[0].point.clone().add(picks[1].point).multiplyScalar(0.5); label3d.hidden = false; }
-    distReadout();
-    requestRender();
+    distTap(res, x, y, mesh, fi, f);
   }
   let down = null;
   renderer.domElement.addEventListener("pointerdown", (e) => {
@@ -2298,7 +2487,7 @@
     dirty = false;
     if (active && active.dxf) return; // drawings draw themselves (dxf-viewer)
     const s = camera.position.distanceTo(controls.target) * 0.006;
-    markGroup.children.forEach((m) => { if (m.userData.dot) m.scale.setScalar(s); });
+    markGroup.children.forEach((m) => { if (m.userData.dot) m.scale.setScalar(m.userData.cand ? 0.75 * s : s); });
     if (cmp) renderCompare();
     else {
       const W = stage.clientWidth, H = stage.clientHeight;

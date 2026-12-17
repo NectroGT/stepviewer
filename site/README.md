@@ -15,6 +15,14 @@ hole and shaft diameters, countersink and chamfer angles, spherical radii and ri
 splits into two halves are joined. Each face is fitted by least squares on its mesh points, and the kept fit is the
 one whose surface normals match the mesh normals.
 
+In Distance mode, tapping a face highlights it and shows its points as dots: centres of holes, bosses and
+round edges (at both ends of a hole), corners (where faces meet at an angle), midpoints of straight edges and the
+quadrant points of circles (0°, 90°, 180° and 270° from the model's X axis). Tap a dot to measure from it; a tap
+right on a point takes it at once, and tapping the same spot twice measures from exactly where you tapped. The
+readout names both ends ("Centre Ø18.000 → Corner"). Centres come from circle fits on the face's outline,
+checked against the face beside it (a cylinder, cone, sphere or ring), so a hole that a slot cuts into still
+gives its centre; smooth joins, such as a hole's two halves or pieces of one curved wall, are not corners.
+
 In Pocket mode, tapping the floor of a pocket (or one of its walls) highlights the whole pocket and shows the
 area to mill, the depth and the volume of material to remove, with the floor and wall areas. The pocket is found
 by walking from the floor across shared edges to the walls that rise from it, fillets along the floor and lower
