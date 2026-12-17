@@ -103,6 +103,7 @@
   let selected = [], selectedGroup = null, faceOverlays = [];
   let picks = [];
   let currentFace = null;
+  let currentPocket = null; // [mesh, pocket] shown in Pocket mode
   let measureLine = null, labelPos = null;
 
   function buildDoc(res, file) {
@@ -206,7 +207,6 @@
     if (!active || !b || b === active || !solid(active) || !solid(b)) return; // solid and mesh models only
     if (cut.on) setCut(false);
     if (stock.on) setStock(false);
-    if (curves.on) setCurves(false);
     clearSelection(); clearMarks();
     if (cmp) scene.remove(cmp.b.group);
     cmp = { b }; b.group.visible = false; scene.add(b.group);
@@ -278,7 +278,7 @@
       return;
     }
     meshes = doc.meshes;
-    if (doc.wire) { if (cut.on) setCut(false); if (stock.on) setStock(false); if (curves.on) setCurves(false); } // not for bare lines
+    if (doc.wire) { if (cut.on) setCut(false); if (stock.on) setStock(false); } // not for bare lines
     scene.add(doc.group);
     if (!doc.treeBuilt) { buildTree(doc.root, doc.tree); doc.treeBuilt = true; }
     $("tree").appendChild(doc.tree);
@@ -437,7 +437,6 @@
       b.setAttribute("aria-pressed", String(dimsOn)); requestRender();
     } else if (v === "cut") { if (!cmp) setCut(!cut.on); }
     else if (v === "stock") { if (!cmp) setStock(!stock.on); }
-    else if (v === "curves") { if (!cmp) setCurves(!curves.on); }
     else if (v === "fit") frame(); else frame(...VIEWS[v]);
   }));
 
@@ -560,7 +559,6 @@
 
   function setStock(on) {
     stock.on = on; stock.sig = "";
-    if (on && curves.on) setCurves(false);
     $("stockbar").hidden = !on; stockObj.visible = on;
     document.querySelector('.views [data-view="stock"]').setAttribute("aria-pressed", String(on));
     if (on) updateStock(true);
@@ -627,148 +625,6 @@
   });
   // weights follow material changes made in the parts list or the measurement panel
   document.addEventListener("change", () => { if (stock.on) { renderStockBar(); } });
-
-  // ---------- holes and radii by diameter (Ø panel) ----------
-  // Every curved face of the shown parts, grouped by kind and size: what a CNC programmer counts
-  // to pick drills and cutters. Cylinders (holes, shafts, radii) with split halves joined
-  // (holeGroup), and faces whose diameter changes along them: cones (countersinks, chamfers,
-  // tapers), spheres, ring fillets (tori) and freeform faces (analyzeCurved). Faces are fitted in
-  // small batches so a big assembly doesn't freeze the page.
-  const curves = { on: false, sig: "", job: 0, groups: null, done: 0, total: 0, pick: null };
-  const CURVE_KINDS = ["Hole", "Shaft / boss", "Inside radius", "Outside radius",
-    "Countersink / chamfer", "Outside taper / chamfer", "Spherical pocket", "Ball / dome",
-    "Inside ring fillet", "Outside ring round", "Freeform"];
-  function setCurves(on) {
-    curves.on = on; curves.sig = ""; curves.job++;
-    if (on && stock.on) setStock(false);
-    $("curvebar").hidden = !on;
-    document.querySelector('.views [data-view="curves"]').setAttribute("aria-pressed", String(on));
-    if (!on && curves.pick != null) { clearSelection(); showHint(); }
-    if (on) updateCurves();
-  }
-  function updateCurves() { // cheap when nothing changed; called every render while open
-    let sig = active ? docs.indexOf(active) + ":" : "-";
-    meshes.forEach((m, i) => { if (m.visible) sig += i.toString(36) + ","; });
-    if (sig === curves.sig) return;
-    curves.sig = sig; curves.groups = null; curves.pick = null;
-    findCurves(meshes.filter((m) => m.visible), ++curves.job);
-  }
-  const k3 = (mm) => Math.round(mm * 1000); // compare sizes to 0.001 mm
-  function curveKey(f) { // [kind, key]: features with the same key are the same size
-    if (f.type === "cyl") { const kind = f.sweep > 350 ? (f.inner ? 0 : 1) : (f.inner ? 2 : 3); return [kind, `${kind}|${k3(2 * f.radius)}`]; }
-    if (f.type === "cone") { const kind = f.inner ? 4 : 5; return [kind, `${kind}|${k3(2 * f.rMax)}|${k3(2 * f.rMin)}|${Math.round(f.angle * 10)}`]; }
-    if (f.type === "sphere") { const kind = f.inner ? 6 : 7; return [kind, `${kind}|${k3(2 * f.radius)}`]; }
-    if (f.type === "torus") { const kind = f.inner ? 8 : 9; return [kind, `${kind}|${k3(f.radius)}|${k3(2 * f.ringR)}`]; }
-    return [10, "10"];
-  }
-  async function findCurves(list, job) {
-    curves.total = list.reduce((n, m) => n + m.userData.faces.length, 0); curves.done = 0;
-    renderCurves();
-    const groups = new Map();
-    let t0 = performance.now();
-    for (const mesh of list) {
-      const seen = new Set(), parts = []; // parts: this body's cone/sphere/torus features, to join split faces
-      for (let fi = 0; fi < mesh.userData.faces.length; fi++, curves.done++) {
-        if (performance.now() - t0 > 30) {
-          renderCurves();
-          await new Promise((r) => setTimeout(r));
-          if (job !== curves.job) return; // closed, or other parts shown meanwhile
-          t0 = performance.now();
-        }
-        if (seen.has(fi)) continue;
-        let f = analyzeFace(mesh, fi);
-        if (f.type === "plane") continue;
-        if (f.type === "cyl") { f = holeGroup(mesh, fi, f); f.faces.forEach((j) => seen.add(j)); }
-        else f = { ...analyzeCurved(mesh, fi), faces: [fi] };
-        const [kind, key] = curveKey(f);
-        if (f.type !== "cyl" && f.type !== "free") { // a cone, sphere or torus split into pieces counts once
-          const tol = Math.max(0.002 * f.radius || 0, 0.01);
-          const same = parts.find((q) => q.key === key && q.f.center.distanceTo(f.center) < tol && (!f.axis || Math.abs(q.f.axis.dot(f.axis)) > 0.9999));
-          if (same) { same.item.faces.push(fi); continue; }
-        }
-        let g = groups.get(key);
-        if (!g) groups.set(key, (g = { kind, rep: f, items: [] }));
-        const item = { mesh, faces: f.faces, length: f.length, area: f.area };
-        g.items.push(item);
-        if (f.type !== "cyl" && f.type !== "free") parts.push({ key, f, item });
-      }
-    }
-    if (job !== curves.job) return;
-    const big = (g) => g.rep.rMax || g.rep.radius || 0;
-    curves.groups = [...groups.values()].sort((a, b) => a.kind - b.kind || big(a) - big(b) || (a.rep.ringR || 0) - (b.rep.ringR || 0));
-    renderCurves();
-  }
-  function curveSize(g) {
-    const f = g.rep;
-    switch (f.type) {
-      case "cyl": return g.kind < 2 ? `Ø${num(2 * f.radius)}` : `R${num(f.radius)}`;
-      case "cone": return `Ø${num(2 * f.rMax)}→Ø${num(2 * f.rMin)} · ${+f.angle.toFixed(1)}°`;
-      case "sphere": return `SR${num(f.radius)}`;
-      case "torus": return `R${num(f.radius)} on Ø${num(2 * f.ringR)}`;
-      default: return "—";
-    }
-  }
-  function curveDepth(g) {
-    const ls = g.items.map((i) => i.length).filter((l) => l != null);
-    if (!ls.length) return "—";
-    const lo = Math.min(...ls), hi = Math.max(...ls);
-    return hi - lo < 0.0005 ? num(lo) : `${num(lo)}–${num(hi)}`;
-  }
-  function renderCurves() {
-    let html;
-    if (!curves.groups) {
-      html = `<p class="stocknote">Finding holes and radii… ${curves.total ? Math.round(100 * curves.done / curves.total) : 0}%</p>`;
-    } else if (!curves.groups.length) {
-      html = `<p class="stocknote">No holes, shafts, radii or other curved faces in the shown parts.</p>`;
-    } else {
-      const rows = curves.groups.map((g, i) => `<tr data-ci="${i}" class="${i === curves.pick ? "on" : ""}${g.kind >= 4 ? " vary" : ""}" title="Highlight these on the model">
-        <th>${CURVE_KINDS[g.kind]}</th><td>${curveSize(g)}</td><td>${g.items.length}</td><td>${curveDepth(g)}</td></tr>`).join("");
-      const holes = curves.groups.filter((g) => g.kind === 0);
-      const inside = curves.groups.filter((g) => g.kind === 2);
-      const fillets = curves.groups.filter((g) => g.kind === 8);
-      const vary = curves.groups.filter((g) => g.kind >= 4).reduce((n, g) => n + g.items.length, 0);
-      const notes = [];
-      if (holes.length) { const nh = holes.reduce((n, g) => n + g.items.length, 0); notes.push(`${nh} hole${nh > 1 ? "s" : ""} in ${holes.length} size${holes.length > 1 ? "s" : ""}`); }
-      if (inside.length) notes.push(`smallest inside radius R${num(inside[0].rep.radius)}, so a cutter up to Ø${num(2 * inside[0].rep.radius)} reaches every inside corner`);
-      if (fillets.length) notes.push(`smallest inside ring fillet R${num(Math.min(...fillets.map((g) => g.rep.radius)))} needs a ball or bull-nose cutter of that corner radius or less`);
-      if (vary) notes.push(`${vary} curved feature${vary > 1 ? "s" : ""} with a changing diameter (shaded)`);
-      html = `<table class="stocktab curvetab"><thead><tr><th></th><th>Size <small>${unit}</small></th><th>Qty</th><th>Depth</th></tr></thead><tbody>${rows}</tbody></table>
-        <p class="stocknote">${notes.length ? esc(notes.join(" · ")) + ". " : ""}Tap a row to highlight it.</p>`;
-    }
-    const el = $("curveTable"); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
-  }
-  function curveReadout(i) {
-    const g = curves.groups[i], f = g.rep, faces = g.items.reduce((n, it) => n + it.faces.length, 0);
-    let main, rows;
-    if (f.type === "cyl") {
-      main = g.kind < 2 ? "Ø " + fmtLen(2 * f.radius) : "R " + fmtLen(f.radius);
-      rows = [["Radius", fmtLen(f.radius)], ["Diameter", fmtLen(2 * f.radius)], ["Depth / length", `${curveDepth(g)} ${unit}`]];
-    } else if (f.type === "cone") {
-      main = `Ø ${num(2 * f.rMax)} → ${num(2 * f.rMin)} <small>${unit}</small>`;
-      rows = [["Large diameter", fmtLen(2 * f.rMax)], ["Small diameter", fmtLen(2 * f.rMin)], ["Included angle", f.angle.toFixed(2) + "°"], ["Depth / length", `${curveDepth(g)} ${unit}`],
-        ["Arc", f.sweep > 350 ? "full 360°" : `${f.sweep.toFixed(1)}° (part of a cone, e.g. a fillet whose radius changes)`]];
-    } else if (f.type === "sphere") {
-      main = "SR " + fmtLen(f.radius);
-      rows = [["Sphere radius", fmtLen(f.radius)], ["Sphere diameter", fmtLen(2 * f.radius)]];
-    } else if (f.type === "torus") {
-      main = "R " + fmtLen(f.radius);
-      rows = [["Fillet radius", fmtLen(f.radius)], ["Centre circle Ø", fmtLen(2 * f.ringR)], ["Fillet spans Ø", `${num(2 * (f.ringR - f.radius))} – ${num(2 * (f.ringR + f.radius))} ${unit}`],
-        ["Arc", f.sweep > 350 ? "full 360°" : f.sweep.toFixed(1) + "°"]];
-    } else {
-      main = fmtArea(g.items.reduce((t, it) => t + it.area, 0));
-      rows = [["Note", "no single diameter: blend, variable fillet or sculpted face"]];
-    }
-    setReadout(`${head(CURVE_KINDS[g.kind], `${g.items.length} × ${curveSize(g)}`)}
-      <div class="big">${main}</div>
-      <dl class="kv"><dt>Count</dt><dd>${g.items.length}</dd>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}<dt>Faces</dt><dd>${faces}</dd></dl>`);
-  }
-  $("curvebar").addEventListener("click", (e) => {
-    const tr = e.target.closest("[data-ci]"); if (!tr || !curves.groups) return;
-    const i = +tr.dataset.ci;
-    if (i === curves.pick) { clearSelection(); showHint(); renderCurves(); return; } // tap again: un-highlight
-    highlightFaces(curves.groups[i].items.map((it) => [it.mesh, it.faces]));
-    curves.pick = i; curveReadout(i); renderCurves();
-  });
 
   // ---------- geometry helpers ----------
   function faceIndexOf(mesh, tri) {
@@ -1143,8 +999,7 @@
     selected.forEach((m) => m.material.emissive.setRGB(0, 0, 0));
     selected = []; selectedGroup = null;
     faceOverlays.forEach((o) => { o.geometry.dispose(); o.material.dispose(); o.parent.remove(o); }); faceOverlays = [];
-    currentFace = null;
-    if (curves.pick != null) { curves.pick = null; if (curves.on) renderCurves(); }
+    currentFace = null; currentPocket = null;
     document.querySelectorAll(".row.sel").forEach((r) => r.classList.remove("sel"));
     requestRender();
   }
@@ -1267,6 +1122,7 @@
     return {
       part: "Tap a part to see its size. Drag to turn, pinch to zoom, two fingers to pan.",
       face: "Tap a face to see its size, or a hole to get its diameter.",
+      pocket: "Tap the floor of a pocket to see the area to mill, its depth and the volume to remove.",
       dist: "Tap two points. Corners snap. Tap two flat faces for thickness, or two holes for centre distance.",
     }[m];
   }
@@ -1410,6 +1266,214 @@
       <dt>ΔX</dt><dd>${fmtLen(Math.abs(dv.x))}</dd><dt>ΔY</dt><dd>${fmtLen(Math.abs(dv.y))}</dd><dt>ΔZ</dt><dd>${fmtLen(Math.abs(dv.z))}</dd></dl>`);
   }
 
+  // ---------- pocket ----------
+  // Tap the floor of a pocket (or one of its walls). Pockets are found by walking from face to face
+  // across shared edges, with heights measured along the floor's normal:
+  //   1. from the floor, take the walls that rise from it, flat faces level with it and fillets or
+  //      blends along it. The top of those walls is the rim. A flat face at the rim that has walls
+  //      rising above it is a step of a deeper pocket, so take it in and go on from there.
+  //   2. below the floor, take in what is closed off (a deeper step with its own floor). What
+  //      reaches the part's underside or its outside (a through hole, an open side) is an opening:
+  //      left out, and the volume is then an estimate.
+  //   3. anything else around the pocket that sits below the rim means the rim is not level; a face
+  //      turned back towards the floor means it is not an open pocket at all (a side wall was taken
+  //      for the floor).
+  // The pocket is closed by a flat lid at the rim. By the divergence theorem the volume inside is
+  // the sum over the pocket's triangles of (height of the triangle's centre below the lid) × (its
+  // area projected on the floor). That is exact for flat triangles; the lid adds nothing (its height
+  // below the lid is 0), and nor does an island top level with the rim, so islands are left out.
+  function posKey(mesh) { // the same point on two faces gives the same key
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const q = Math.max(mesh.geometry.boundingBox.getSize(new THREE.Vector3()).length() * 1e-6, 1e-6);
+    return (x, y, z) => `${Math.round(x / q)},${Math.round(y / q)},${Math.round(z / q)}`;
+  }
+  function faceNeighbours(mesh) { // faces sharing a mesh point (tessellated faces meet on the same edge points)
+    if (mesh.userData.faceNbrs) return mesh.userData.faceNbrs;
+    const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index.array, faces = mesh.userData.faces, pk = posKey(mesh);
+    const owner = new Map(), nb = faces.map(() => new Set());
+    faces.forEach(({ first, last }, fi) => {
+      for (let k = 3 * first; k < 3 * (last + 1); k++) {
+        const v = I[k], key = pk(P[3 * v], P[3 * v + 1], P[3 * v + 2]);
+        const o = owner.get(key);
+        if (o === undefined) owner.set(key, fi);
+        else if (Array.isArray(o)) { if (!o.includes(fi)) { o.forEach((j) => { nb[j].add(fi); nb[fi].add(j); }); o.push(fi); } }
+        else if (o !== fi) { nb[o].add(fi); nb[fi].add(o); owner.set(key, [o, fi]); }
+      }
+    });
+    return (mesh.userData.faceNbrs = nb);
+  }
+  function spanAlong(mesh, fi, n) { // a face's height range along n, and how far its normals turn towards / away from n
+    const { pts, nrm } = faceSamples(mesh, fi);
+    let lo = Infinity, hi = -Infinity, up = -1, dn = 1;
+    pts.forEach((p) => { const h = p.dot(n); lo = Math.min(lo, h); hi = Math.max(hi, h); });
+    nrm.forEach((v) => { const d = v.dot(n); up = Math.max(up, d); dn = Math.min(dn, d); });
+    return { lo, hi, up, dn };
+  }
+  function findPocket(mesh, fi) {
+    const f0 = analyzeFace(mesh, fi);
+    if (f0.type !== "plane") return null;
+    const n = f0.normal, h0 = f0.point.dot(n), nb = faceNeighbours(mesh);
+    const eps = Math.max(mesh.geometry.boundingBox.getSize(new THREE.Vector3()).length() * 1e-5, 1e-3);
+    const spans = new Map(), sp = (j) => { let s = spans.get(j); if (!s) spans.set(j, (s = spanAlong(mesh, j, n))); return s; };
+    const upPlane = (j) => { const g = analyzeFace(mesh, j); return g.type === "plane" && g.normal.dot(n) > 0.9999; };
+    const sideways = (s) => s.up <= 0.1 && s.dn >= -0.1; // a wall, upright within ~6°
+    const levels = [h0]; // floor heights: the tapped floor and any steps above it
+    const atLevel = (h) => levels.some((l) => Math.abs(h - l) <= eps);
+    const grow = (set, ok) => { const q = [...set]; while (q.length) for (const j of nb[q.pop()]) if (!set.has(j) && ok(j)) { set.add(j); q.push(j); } return set; };
+    const fromFloor = (j) => {
+      const s = sp(j);
+      if (s.lo < h0 - eps) return false; // below the floor: see step 2
+      if (upPlane(j)) return atLevel(s.lo); // more floor
+      if (sideways(s)) return true; // wall
+      return s.dn >= -0.1 && atLevel(s.lo); // fillet, blend or drafted wall along a floor
+    };
+    const set = grow(new Set([fi]), fromFloor);
+    let h1 = -Infinity;
+    for (let pass = 0; pass < 20; pass++) {
+      h1 = -Infinity;
+      set.forEach((j) => { if (!upPlane(j)) h1 = Math.max(h1, sp(j).hi); });
+      if (!(h1 > h0 + eps)) return null; // nothing rises from this face
+      const steps = [];
+      set.forEach((j) => nb[j].forEach((k) => {
+        if (set.has(k) || steps.includes(k) || !upPlane(k) || Math.abs(sp(k).lo - h1) > eps) return;
+        let rises = false;
+        const ok = [...nb[k]].every((m) => {
+          if (set.has(m)) return true;
+          const s = sp(m);
+          if (upPlane(m)) return Math.abs(s.lo - h1) <= eps;
+          if (s.lo >= h1 - eps && s.hi > h1 + eps && s.dn >= -0.1) { rises = true; return true; }
+          return false;
+        });
+        if (ok && rises) steps.push(k);
+      }));
+      if (!steps.length) break;
+      levels.push(h1); steps.forEach((k) => set.add(k)); grow(set, fromFloor);
+    }
+    // 2. below the floor
+    let openBelow = false;
+    const leaked = new Set();
+    set.forEach((j) => nb[j].forEach((b) => {
+      if (set.has(b) || leaked.has(b) || sp(b).lo >= h0 - eps) return;
+      const comp = new Set(), q = [b]; let leak = false;
+      while (q.length) {
+        const j2 = q.pop();
+        if (comp.has(j2) || set.has(j2)) continue;
+        const s = sp(j2);
+        if (s.hi > h1 + eps || s.dn < -0.1) { leak = true; continue; } // reaches above the rim, or the underside
+        if (upPlane(j2) && s.lo >= h1 - eps) continue; // level with the rim
+        comp.add(j2); nb[j2].forEach((m) => q.push(m));
+      }
+      if (leak) { openBelow = true; comp.forEach((m) => leaked.add(m)); } else comp.forEach((m) => set.add(m));
+    }));
+    // 3. the rim
+    let rimUneven = false, covered = false;
+    set.forEach((j) => nb[j].forEach((k) => {
+      if (set.has(k) || leaked.has(k)) return;
+      const s = sp(k);
+      if (s.dn < -0.1 && s.lo <= h1 + eps) covered = true; // faces back at the floor: a closed-over space (or a side wall taken for a floor)
+      if (!(upPlane(k) && Math.abs(s.lo - h1) <= eps) && s.lo < h1 - eps) rimUneven = true;
+    }));
+    if (covered) return null;
+    const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index.array;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), box = new THREE.Box3();
+    let vol = 0, plan = 0, floorA = 0, wallA = 0;
+    set.forEach((j) => {
+      const { first, last } = mesh.userData.faces[j], floor = upPlane(j);
+      for (let t = first; t <= last; t++) {
+        a.fromArray(P, 3 * I[3 * t]); b.fromArray(P, 3 * I[3 * t + 1]); c.fromArray(P, 3 * I[3 * t + 2]);
+        box.expandByPoint(a); box.expandByPoint(b); box.expandByPoint(c);
+        const av = b.clone().sub(a).cross(c.clone().sub(a)).multiplyScalar(0.5), an = av.dot(n);
+        vol += ((a.dot(n) + b.dot(n) + c.dot(n)) / 3 - h1) * an;
+        plan += an;
+        if (floor) floorA += av.length(); else wallA += av.length();
+      }
+    });
+    // The mesh outlines each floor with straight edges, so along a curved wall each edge cuts across
+    // the arc. Put back the sliver between edge and arc: a circular segment whose angle is the turn
+    // of the wall's normals from one end of the edge to the other (mesh points and normals lie on
+    // the true surface). It adds floor where the floor runs into the bulge (a hole or a pocket's
+    // round corner seen from its floor) and takes it off round an island or a deeper step.
+    const pk = posKey(mesh), kOf = (p) => pk(p.x, p.y, p.z);
+    const wallN = new Map(); // point of a wall -> [[face, normal], ...]
+    set.forEach((j) => {
+      if (upPlane(j)) return;
+      const { pts, nrm } = faceSamples(mesh, j);
+      pts.forEach((p, k) => { const kk = kOf(p); if (!wallN.has(kk)) wallN.set(kk, []); wallN.get(kk).push([j, nrm[k]]); });
+    });
+    let dA = 0, dV = 0;
+    set.forEach((j) => {
+      if (!upPlane(j)) return;
+      const hp = sp(j).lo, edges = new Map(), { first, last } = mesh.userData.faces[j]; // an outline edge belongs to one triangle only
+      for (let t = first; t <= last; t++) {
+        const tri = [0, 1, 2].map((m) => new THREE.Vector3().fromArray(P, 3 * I[3 * t + m]));
+        for (let m = 0; m < 3; m++) {
+          const u = tri[m], v = tri[(m + 1) % 3], ku = kOf(u), kv = kOf(v), ek = ku < kv ? ku + "|" + kv : kv + "|" + ku;
+          if (edges.has(ek)) edges.delete(ek); else edges.set(ek, [u, v, ku, kv]);
+        }
+      }
+      edges.forEach(([u, v, ku, kv]) => {
+        const A = wallN.get(ku), B = wallN.get(kv);
+        if (!A || !B) return;
+        for (const [w, na] of A) {
+          const other = B.find(([k]) => k === w); if (!other) continue;
+          const a2 = na.clone().addScaledVector(n, -na.dot(n)), b2 = other[1].clone().addScaledVector(n, -other[1].dot(n));
+          if (a2.length() < 0.5 || b2.length() < 0.5) break; // a fillet along the floor: its normal points up there
+          a2.normalize(); b2.normalize();
+          const th = Math.acos(Math.min(1, a2.dot(b2)));
+          if (th > 1e-6) {
+            const ch = v.clone().sub(u), r = ch.length() / (2 * Math.sin(th / 2)), seg = (r * r / 2) * (th - Math.sin(th));
+            let sgn = b2.clone().sub(a2).dot(ch) < 0 ? 1 : -1; // normals closing in: the wall curves round the space in front of it
+            if (sp(w).hi <= hp + eps) sgn = -sgn; // the wall drops away from this floor (a deeper step): the floor is behind it
+            dA += sgn * seg; dV += sgn * seg * (h1 - hp);
+          }
+          break;
+        }
+      });
+    });
+    let lowest = h0;
+    set.forEach((j) => { lowest = Math.min(lowest, sp(j).lo); });
+    return { faces: [...set], normal: n, depth: h1 - lowest, volume: Math.abs(vol) + dV, plan: Math.abs(plan) + dA, floorA: floorA + dA, wallA, box, openBelow, rimUneven };
+  }
+  function pocketAt(mesh, fi) {
+    // the tapped face as the floor, and each flat face the tapped face rises from (a wall was tapped).
+    // Keep one whose rim closes and that has no opening; between equals, the one with the larger area
+    // to mill (a slot open at the top and at one end reads as a pocket either way; it is milled from
+    // the top, not through its narrow end)
+    const cands = [fi], g0 = analyzeFace(mesh, fi);
+    for (const j of faceNeighbours(mesh)[fi]) {
+      const g = analyzeFace(mesh, j);
+      if (g.type !== "plane" || (g0.type === "plane" && Math.abs(g0.normal.dot(g.normal)) > 0.1)) continue;
+      const s = spanAlong(mesh, fi, g.normal), h = g.point.dot(g.normal);
+      if (s.up <= 0.1 && s.dn >= -0.1 && s.lo >= h - 1e-3 && s.hi > h + 1e-3) cands.push(j);
+    }
+    let best = null, bestScore = -1;
+    cands.forEach((j) => {
+      const p = findPocket(mesh, j);
+      if (!p) return;
+      const score = (p.rimUneven ? 0 : 2) + (p.openBelow ? 0 : 1);
+      if (score > bestScore || (score === bestScore && p.plan > best.plan)) { best = p; bestScore = score; }
+    });
+    return best;
+  }
+  function pocketReadout(mesh, p) {
+    const size = p.box.getSize(new THREE.Vector3());
+    const notes = [];
+    if (p.openBelow) notes.push("It opens below the floor (a through hole or an open side), so the volume is only an estimate.");
+    if (p.rimUneven) notes.push("The rim is not level; the volume is measured up to its highest point.");
+    setReadout(`${head("Pocket", mesh.userData.name + ` · ${p.faces.length} faces`)}
+      <div class="big">${fmtArea(p.plan)} <small>·</small> ${fmtVol(p.volume)}</div>
+      <dl class="kv"><dt>Area to mill</dt><dd>${fmtArea(p.plan)}</dd><dt>Depth</dt><dd>${fmtLen(p.depth)}</dd>
+      <dt>Volume to remove</dt><dd>${fmtVol(p.volume)}${unit === "mm" ? ` (${Math.round(p.volume).toLocaleString("en-US")} mm³)` : ""}</dd>
+      <dt>Floor area</dt><dd>${fmtArea(p.floorA)}</dd><dt>Wall area</dt><dd>${fmtArea(p.wallA)}</dd>
+      <dt>Extent X · Y · Z</dt><dd>${num(size.x)} · ${num(size.y)} · ${num(size.z)}</dd>
+      ${notes.length ? `<dt>Note</dt><dd>${notes.join(" ")}</dd>` : ""}</dl>`);
+  }
+  function pocketTap(mesh, fi) {
+    const p = fi >= 0 ? pocketAt(mesh, fi) : null;
+    if (!p) { clearSelection(); setReadout(`<div class="hint">No pocket here: nothing rises above this face. Tap the floor of a pocket.</div>`); return; }
+    highlightFace(mesh, p.faces); currentPocket = [mesh, p]; pocketReadout(mesh, p);
+  }
+
   // ---------- tapping ----------
   const raycaster = new THREE.Raycaster();
   function pick(clientX, clientY) {
@@ -1439,6 +1503,7 @@
     if (!res) { if (mode !== "dist") { clearSelection(); showHint(); } return; }
     const mesh = res.hit.object, fi = faceIndexOf(mesh, res.hit.faceIndex);
     if (mode === "part") { selectMesh(mesh); partReadout(mesh); if (drawerOpen()) revealSelected(true); return; }
+    if (mode === "pocket") { pocketTap(mesh, fi); return; }
     let f = fi >= 0 ? analyzeFace(mesh, fi) : null;
     if (f && f.type === "cyl") f = holeGroup(mesh, fi, f);
     else if (f && f.type === "curved" && mode === "face") f = analyzeCurved(mesh, fi); // cone, sphere, ring fillet or freeform
@@ -1475,7 +1540,6 @@
     relabelDims(); requestRender(); // dimension labels follow the unit
     refreshReadout();
     if (stock.on) renderStockBar();
-    if (curves.on) renderCurves();
   });
   // re-draw whatever the panel is showing (after a unit or material change)
   function refreshReadout() {
@@ -1486,7 +1550,7 @@
     else if (selectedGroup) groupReadout(selectedGroup);
     else if (selected.length) partReadout(selected[0]);
     else if (faceOverlays.length && currentFace) faceReadout(...currentFace);
-    else if (curves.pick != null && faceOverlays.length) curveReadout(curves.pick);
+    else if (faceOverlays.length && currentPocket) pocketReadout(...currentPocket);
     else showHint();
   }
 
@@ -2243,7 +2307,6 @@
       drawDims(meshes, camera, { x: 0, y: 0, w: W, h: H }, dimLabels);
       if (cut.on) updateCut();
       if (stock.on) updateStock();
-      if (curves.on) updateCurves();
       renderer.render(scene, camera);
     }
     if (labelPos && !label3d.hidden) {

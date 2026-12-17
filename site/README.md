@@ -10,23 +10,18 @@ read as millimetres; 3MF states its unit; glTF is in metres (a model over 10 uni
 as several CAD exporters write it) and is turned from Y up to Z up. Compressed glTF (Draco, meshopt) and glTF
 with a separate .bin file are not read: save as .glb.
 
-The **Ø** button lists every hole, shaft or boss, inside radius and outside radius in the shown parts, grouped
-by diameter. Each row gives the count and depth, and tapping a row highlights those faces. Holes that a STEP file
-splits into two halves are counted once. The note under the table gives the smallest inside radius, which sets
-the largest cutter that fits every inside corner. Holes are found from the tessellated faces with the same
-cylinder fit used by the Face / hole mode.
+Tapping a curved face in Face / hole mode fits it as a cylinder, cone, sphere or torus and shows its sizes:
+hole and shaft diameters, countersink and chamfer angles, spherical radii and ring fillets. Holes that a STEP file
+splits into two halves are joined. Each face is fitted by least squares on its mesh points, and the kept fit is the
+one whose surface normals match the mesh normals.
 
-The panel also lists curved faces whose diameter changes along them, in shaded rows:
-
-- countersinks, chamfers and tapers (cones), with the large Ø, small Ø and included angle;
-- spherical pockets and domes (SR);
-- ring fillets and rounds around holes and bosses (tori), with the fillet R and the Ø of its centre circle;
-- freeform faces with no single diameter.
-
-Each face is fitted as a sphere, a cone and a torus by least squares on its mesh points. The kept fit is the one
-whose surface normals match the mesh normals. Normals settle the narrow bands, such as a 1 mm chamfer, that are
-meshed with points on their two edge circles only, because those circles also lie on a sphere. Tapping such a
-face in Face / hole mode shows the same sizes.
+In Pocket mode, tapping the floor of a pocket (or one of its walls) highlights the whole pocket and shows the
+area to mill, the depth and the volume of material to remove, with the floor and wall areas. The pocket is found
+by walking from the floor across shared edges to the walls that rise from it, fillets along the floor and lower
+steps inside; faces that dip below the floor are left out. The area to mill is the pocket's outline seen square to
+the floor. The volume is measured up to a flat lid at the top of the walls, and islands that reach the lid are
+left out of it. If the pocket opens below its floor (a through hole or an open side) or its rim is not level, the
+readout says the volume is an estimate.
 
 In Face / hole mode, a flat face shows its length × width beside its area. The size is measured in the face's own
 plane, as the smallest rectangle around it, so a face at an angle reads its true size. A round flat face shows its
