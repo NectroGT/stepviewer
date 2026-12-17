@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Same rules as the viewer: everything from this site only, and no connections anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="theme.js"></script>
+<meta name="description" content="How to use the ConnectIQ STP Viewer: opening files, measuring parts, faces, holes, pockets and distances, section views, raw material and comparing files.">
+<title>How to use the viewer · ConnectIQ STP Viewer</title>
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+:root {
+  --bg: #eef1f4; --surface: #ffffff; --surface-2: #f5f7f9; --fg: #16202a; --muted: #5b6876; --line: #d3dae1;
+  --accent: #1f5fd1; --accent-fg: #ffffff; --accent-soft: #e3ecfb;
+  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0e1318; --surface: #171f28; --surface-2: #1d2631; --fg: #e5eaef; --muted: #8d9aa8; --line: #2a3542;
+  --accent: #5c9bff; --accent-fg: #0b1220; --accent-soft: #1b2b45;
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16px/1.6 var(--font-ui); -webkit-text-size-adjust: 100%; }
+.bar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
+  padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.bar img { width: 32px; height: 32px; }
+.bar b { font: 600 18px/1.2 var(--font-head); }
+.bar .back {
+  margin-left: auto; display: inline-flex; align-items: center; height: 38px; padding: 0 16px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-fg); font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+main { max-width: 820px; margin: 0 auto; padding: 24px max(16px, env(safe-area-inset-right)) 64px max(16px, env(safe-area-inset-left)); }
+h1 { font: 600 32px/1.15 var(--font-head); margin: 8px 0 12px; text-wrap: balance; }
+h2 { font: 600 24px/1.2 var(--font-head); margin: 48px 0 8px; padding-top: 8px; scroll-margin-top: 64px; }
+h3 { font: 600 17px/1.3 var(--font-ui); margin: 24px 0 4px; }
+p, ul, ol { margin: 8px 0; }
+li { margin: 3px 0; }
+a { color: var(--accent); }
+.lead { font-size: 17px; }
+.note { background: var(--accent-soft); border-radius: 10px; padding: 12px 16px; margin: 16px 0; }
+nav.toc { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 20px; margin: 20px 0; }
+nav.toc ol { columns: 2; column-gap: 32px; padding-left: 20px; margin: 4px 0; }
+@media (max-width: 560px) { nav.toc ol { columns: 1; } h1 { font-size: 27px; } }
+kbd, .btnname { font: 600 0.9em var(--font-ui); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+.num { font-family: var(--font-num); font-size: 0.92em; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 15px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+th { background: var(--surface-2); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+.scroll { overflow-x: auto; }
+figure { margin: 16px 0 20px; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+figcaption { margin-top: 6px; font-size: 14px; color: var(--muted); }
+footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <img src="icons/logo-160.png" alt="" width="32" height="32">
+  <b>How to use the viewer</b>
+  <a class="back" href="./">Open the viewer</a>
+</header>
+
+<main>
+<h1>ConnectIQ STP Viewer: how to use it</h1>
+<p class="lead">The viewer opens 3D CAD files in a web browser, on a phone, tablet or computer, and measures them: overall size, hole diameters, pocket volumes and the distance between any two points.</p>
+<p class="note"><b>Your files stay on your device.</b> Everything is read and measured inside your browser; nothing is uploaded anywhere. The only things remembered between visits are your display settings (mm or inches, light or dark, and similar).</p>
+
+<nav class="toc" aria-label="Contents">
+  <b>Contents</b>
+  <ol>
+    <li><a href="#open">Opening files</a></li>
+    <li><a href="#move">Moving around</a></li>
+    <li><a href="#panel">The readout panel</a></li>
+    <li><a href="#part">Part size</a></li>
+    <li><a href="#face">Face / hole</a></li>
+    <li><a href="#pocket">Pocket</a></li>
+    <li><a href="#distance">Distance</a></li>
+    <li><a href="#tools">DIM, CUT and RAW</a></li>
+    <li><a href="#parts">Parts list</a></li>
+    <li><a href="#compare">Comparing two files</a></li>
+    <li><a href="#dxf">DXF drawings and NX parts</a></li>
+    <li><a href="#tips">Tips and troubleshooting</a></li>
+  </ol>
+</nav>
+
+<h2 id="open">1. Opening files</h2>
+<ol>
+  <li>Press <span class="btnname">Open</span> (top right) and choose one or more files, or drag files from your computer onto the page.</li>
+  <li>Each file opens in its own <b>tab</b> along the top of the 3D view. Tap a tab to switch to it; × closes it.</li>
+</ol>
+<h3>What it opens</h3>
+<div class="scroll"><table>
+  <tr><th>Kind</th><th>Files</th><th>Notes</th></tr>
+  <tr><td>CAD models</td><td>STEP (.step, .stp), IGES (.igs, .iges), BREP</td><td>Exact geometry: the best choice for measuring.</td></tr>
+  <tr><td>Siemens NX parts</td><td>.prt</td><td>Converted in the browser; the first one takes a moment to load the converter. See <a href="#dxf">section 11</a>.</td></tr>
+  <tr><td>Meshes</td><td>STL, OBJ, 3MF, glTF / GLB</td><td>Made of triangles only, so measurements are as exact as the mesh is fine. STL and OBJ are read as millimetres.</td></tr>
+  <tr><td>Drawings</td><td>DXF</td><td>Opens as a 2D drawing, or as 3D lines if the drawing has height. See <a href="#dxf">section 11</a>.</td></tr>
+</table></div>
+<p>Creo .prt files and DWG drawings are not supported: export a STEP or DXF instead.</p>
+
+<h2 id="move">2. Moving around</h2>
+<div class="scroll"><table>
+  <tr><th>To</th><th>On a phone or tablet</th><th>With a mouse</th></tr>
+  <tr><td>Turn the model</td><td>Drag with one finger</td><td>Drag with the left button</td></tr>
+  <tr><td>Zoom</td><td>Pinch</td><td>Scroll wheel</td></tr>
+  <tr><td>Move (pan)</td><td>Drag with two fingers</td><td>Drag with the right button</td></tr>
+</table></div>
+<p><b>View buttons</b> (right edge of the 3D view):</p>
+<ul>
+  <li><span class="btnname">FIT</span> brings the whole model back into view.</li>
+  <li><span class="btnname">ISO</span>, <span class="btnname">TOP</span>, <span class="btnname">FRT</span> (front) and <span class="btnname">RGT</span> (right) turn the model to that standard view. TOP is the easiest view for picking points on a flat part.</li>
+</ul>
+<p><b>Top bar:</b></p>
+<ul>
+  <li><span class="btnname">mm / in</span> switches every reading between millimetres and inches.</li>
+  <li>The <b>sun / moon</b> button switches between light and dark colours.</li>
+  <li><span class="btnname">Parts</span> opens the parts list (<a href="#parts">section 9</a>).</li>
+</ul>
+
+<h2 id="panel">3. The readout panel</h2>
+<p>Every measurement appears in the panel at the bottom left. The large line is the main answer; the rows under it give the detail.</p>
+<ul>
+  <li><span class="btnname">Details</span> / <span class="btnname">Less</span> shows or hides the rows under the main answer. The viewer remembers your choice.</li>
+  <li><b>×</b> clears the measurement.</li>
+  <li><b>Drag the panel</b> if it covers the part you are looking at. <b>Double-tap</b> it to put it back in its place.</li>
+</ul>
+<p><b>Choosing what a tap measures:</b> the four buttons along the bottom set what happens when you tap the model: <span class="btnname">Part size</span>, <span class="btnname">Face / hole</span>, <span class="btnname">Pocket</span> and <span class="btnname">Distance</span>. The next four sections cover each one.</p>
+
+<h2 id="part">4. Part size</h2>
+<p>Use this to get a part's overall size, volume and weight.</p>
+<ol>
+  <li>Press <span class="btnname">Part size</span> at the bottom.</li>
+  <li>Tap a part. It lights up.</li>
+</ol>
+<p>The panel shows:</p>
+<ul>
+  <li><b>Size</b>: length × width × height along X, Y and Z.</li>
+  <li><b>Weight (≈)</b>: worked out from the part's volume and its material. Pick the material in the box beside the weight, or choose <b>Custom</b> and type a density in g/cm³. The weight assumes a solid part.</li>
+  <li><b>Volume</b>, <b>surface area</b> and the number of faces.</li>
+  <li><b>Identical in file</b>: when the file holds copies of the same part (repeated bolts, for example), press <b>Select all</b> to light up every copy and get their total weight.</li>
+</ul>
+<p>To show the overall size of everything on screen without tapping, keep <span class="btnname">DIM</span> switched on (<a href="#tools">section 8</a>).</p>
+
+<h2 id="face">5. Face / hole</h2>
+<p>Use this to measure one face: a flat face's size, or a hole's diameter.</p>
+<ol>
+  <li>Press <span class="btnname">Face / hole</span> at the bottom.</li>
+  <li>Tap a face. It lights up, and the panel names what it is.</li>
+</ol>
+<div class="scroll"><table>
+  <tr><th>You tap</th><th>The panel shows</th></tr>
+  <tr><td>A flat face</td><td>Area, and length × width measured in the face's own plane (so a sloping face reads its true size). A round flat face gives its diameter.</td></tr>
+  <tr><td>A hole</td><td><b>Hole</b> with its diameter (Ø), depth and centre. A hole that the CAD file splits into two halves is read as one.</td></tr>
+  <tr><td>A shaft or boss</td><td><b>Shaft / boss</b> with its diameter.</td></tr>
+  <tr><td>Part of a circle (a rounded corner, or a hole a slot cuts into)</td><td><b>Inside</b> or <b>outside radius</b> with R, the diameter and how much of a circle it covers.</td></tr>
+  <tr><td>A countersink, chamfer or taper</td><td>Large Ø, small Ø and the included angle.</td></tr>
+  <tr><td>A spherical pocket or dome</td><td>Sphere radius (SR).</td></tr>
+  <tr><td>A fillet round a hole or boss</td><td>Fillet radius and the diameter it runs around.</td></tr>
+  <tr><td>A freeform surface</td><td>Its area and size. It has no single diameter.</td></tr>
+</table></div>
+<figure>
+  <img src="help/face-hole.webp" width="1280" height="800" loading="lazy" alt="Face / hole mode with the Ø9 hole wall tapped and lit up. The panel reads R 4.500 mm, diameter 9.000 mm, depth 8.000 mm, and the hole's centre.">
+  <figcaption>The Ø9 hole at the end of the slot, tapped in Face / hole mode.</figcaption>
+</figure>
+
+<h2 id="pocket">6. Pocket</h2>
+<p>Use this to find how much material a pocket, slot or recess needs milling out.</p>
+<ol>
+  <li>Press <span class="btnname">Pocket</span> at the bottom.</li>
+  <li>Tap the <b>floor</b> of the pocket. Tapping one of its walls works too.</li>
+  <li>The whole pocket lights up: its floor, walls, the fillets along its floor and any deeper steps inside it.</li>
+</ol>
+<p>The large line gives the <b>area to mill</b> and the <b>volume to remove</b>. The rows under it add:</p>
+<ul>
+  <li><b>Depth</b>: from the rim down to the deepest floor.</li>
+  <li><b>Volume to remove</b>, also in mm³.</li>
+  <li><b>Floor area</b> and <b>wall area</b>.</li>
+  <li><b>Extent X · Y · Z</b>: the size of the box around the pocket.</li>
+</ul>
+<figure>
+  <img src="help/pocket.webp" width="1280" height="800" loading="lazy" alt="Pocket mode with the curved slot and its holes lit up. The panel reads 1702.7 mm² to mill and 13.622 cm³ to remove, 8.000 mm deep.">
+  <figcaption>The whole slot, with the holes along it, found from one tap on its floor.</figcaption>
+</figure>
+<h3>Good to know</h3>
+<ul>
+  <li>An island in the middle of a pocket that reaches up to the rim is left out of both the area and the volume.</li>
+  <li>If the pocket has a hole through its floor, or is open at one side, the panel adds a note: the volume is then an estimate. With a through hole, it leaves out the material above the hole.</li>
+  <li>If the rim is not level (a pocket cut into a sloping face), the volume is measured up to the rim's highest point, and the panel says so.</li>
+  <li>Tapping a face that has no pocket in it (the top of a plate, say) gives <b>No pocket here</b>.</li>
+</ul>
+
+<h2 id="distance">7. Distance</h2>
+<p>Use this to measure between two points: hole centre to hole centre, corner to corner, a hole to an edge.</p>
+<ol>
+  <li>Press <span class="btnname">Distance</span> at the bottom.</li>
+  <li><b>Tap a face.</b> It lights up and shows its points as blue dots:
+    <ul>
+      <li><b>centres</b> of holes, bosses and rounded edges (at the top and bottom of a hole),</li>
+      <li><b>corners</b>, where faces meet at an angle,</li>
+      <li><b>midpoints</b> of straight edges,</li>
+      <li><b>quadrant points</b> of circles (the left, right, front and back points, lined up with the model's X axis).</li>
+    </ul>
+  </li>
+  <li><b>Tap a dot</b> to pick it. The panel names it, for example <b>Centre Ø18.000 set</b>.</li>
+  <li>Do the same for the second point.</li>
+</ol>
+<figure>
+  <img src="help/distance-dots.webp" width="1280" height="800" loading="lazy" alt="Distance mode with the plate's top face lit up and its points shown as blue dots at the hole centres, corners, edge midpoints and quadrant points.">
+  <figcaption>Step 2: the tapped face lights up and offers its points.</figcaption>
+</figure>
+<p>The large line gives the straight distance between the two points. The rows under it name both ends (<b>From Centre Ø18.000, To Centre Ø14.000</b>) and give the distance along X, Y and Z (ΔX, ΔY, ΔZ).</p>
+<figure>
+  <img src="help/distance-result.webp" width="1280" height="800" loading="lazy" alt="Distance result in TOP view: a line from the Ø18 hole centre to the Ø14 hole centre, reading 29.993 mm, ΔX 29.276 mm, ΔY 6.518 mm.">
+  <figcaption>Centre of the Ø18 hole to centre of the Ø14 hole, in TOP view: <span class="num">29.993 mm</span>.</figcaption>
+</figure>
+<h3>Shortcuts</h3>
+<ul>
+  <li>If your tap lands right on a point, it is picked straight away, with no dots.</li>
+  <li>To measure from exactly where you touched, tap the same spot twice.</li>
+  <li>Some dots, such as the bottom of a hole, show through the part. You can still pick them.</li>
+  <li>Taps on empty space put the dots away.</li>
+</ul>
+<p><b>When you tap two faces without picking dots</b>, Distance also recognises a few cases: two parallel flat faces give the <b>thickness</b> between them, two holes give their <b>centre-to-centre</b> distance, and a hole and a flat face give <b>hole centre to face</b>.</p>
+<p><b>Tip:</b> for hole positions on a drawing, use TOP view and pick the hole centres. Picking two points on a hole's wall measures a chord, not its diameter; use Face / hole for diameters.</p>
+
+<h2 id="tools">8. DIM, CUT and RAW</h2>
+<p>These buttons sit under the view buttons on the right. Press one to switch it on; press it again to switch it off.</p>
+<h3>DIM: overall dimensions</h3>
+<p>Draws dimension lines for the overall X, Y and Z size of everything on screen. It is on to start with; the viewer remembers whether you leave it on.</p>
+<h3>CUT: section view</h3>
+<p>Cuts the model open so you can see inside it.</p>
+<ol>
+  <li>Press <span class="btnname">CUT</span>. A bar appears at the top of the 3D view.</li>
+  <li>Choose the cut direction: <b>X</b>, <b>Y</b> or <b>Z</b>.</li>
+  <li>Drag the slider to move the cut through the part.</li>
+  <li>Press <b>⇄</b> to see the other half.</li>
+</ol>
+<p>The cut faces are shown in a solid colour, so the part looks solid. While a cut is on, taps measure the part that is left, not the half that was cut away. The dimension lines are not cut.</p>
+<figure>
+  <img src="help/cut.webp" width="1280" height="800" loading="lazy" alt="CUT along Y through the middle of the plate, showing the slot's depth. The cut bar with X, Y, Z, a slider and the flip button is at the top left.">
+  <figcaption>The plate cut along Y through its middle, showing the depth of the slot.</figcaption>
+</figure>
+<h3>RAW: raw material</h3>
+<p>Shows the smallest stock that holds the part, drawn as a see-through shape around it.</p>
+<ol>
+  <li>Press <span class="btnname">RAW</span>.</li>
+  <li>Choose <b>Round</b> (bar), <b>Block</b> or <b>Cube</b>. For a round bar, choose which axis it runs along: <b>X</b>, <b>Y</b> or <b>Z</b>.</li>
+  <li>Type a <b>machining allowance</b> in the + box to add that much stock to every side.</li>
+</ol>
+<p>The table compares the three shapes: stock size, stock weight and how much of it would be cut away. Tap a row to show that shape. The stock weight uses the material chosen in the parts list.</p>
+<figure>
+  <img src="help/raw.webp" width="1280" height="800" loading="lazy" alt="RAW with Block chosen: see-through stock around the plate, and a table comparing round bar, block and cube by stock size, weight and how much is cut away.">
+  <figcaption>Block stock around the plate, with the table comparing the three shapes.</figcaption>
+</figure>
+
+<h2 id="parts">9. Parts list</h2>
+<p>Press <span class="btnname">Parts</span> (top left) to open the list of every part and assembly in the file.</p>
+<ul>
+  <li><b>Tick box</b>: shows or hides that part or assembly.</li>
+  <li><b>Isolate</b>: shows only that part or assembly and zooms to it.</li>
+  <li><b>Show all / Hide all</b>: shows or hides everything.</li>
+  <li><b>Tap a name</b> to select that part and see its size and weight (it switches to Part size). Tapping an assembly's name selects all of its parts and gives their total.</li>
+  <li><b>Identical copies</b> (the same part used several times) are grouped under one row with a count, such as ×4.</li>
+</ul>
+<h3>Materials and weight</h3>
+<ul>
+  <li><b>Default material</b>, at the top of the list, is used for every part's weight unless you choose another. The viewer remembers it. Choose <b>Custom density</b> to type your own value in g/cm³.</li>
+  <li>To give one part its own material, select the part (Part size) and choose the material beside its weight. This lasts until you reload the page.</li>
+  <li>All weights assume solid parts.</li>
+</ul>
+
+<h2 id="compare">10. Comparing two files</h2>
+<p>Use this to check two versions of a part side by side, for example before and after a design change.</p>
+<ol>
+  <li>Open both files. Each gets a tab.</li>
+  <li>Press <span class="btnname">Compare</span> beside the tabs. It appears once two or more 3D models are open.</li>
+  <li>The view splits in two: <b>A</b> (the tab you were on) and <b>B</b>. On a phone held upright, A is on top and B below; on a wider screen they sit side by side.</li>
+</ol>
+<p>Turning or zooming one turns and zooms both, so they always line up. The panel gives <b>B vs A</b>: the change in overall X, Y and Z size, the number of parts shown, total volume and weight.</p>
+<ul>
+  <li>Tap a third tab to compare it in place of B.</li>
+  <li>Press <span class="btnname">End compare</span> to go back. Measuring (Part size, Face / hole, Pocket, Distance) is off while comparing.</li>
+</ul>
+
+<h2 id="dxf">11. DXF drawings and Siemens NX parts</h2>
+<h3>DXF drawings</h3>
+<ul>
+  <li>A flat DXF opens as a 2D drawing in its own tab. Drag to pan, pinch or scroll to zoom, <span class="btnname">FIT</span> to see it all.</li>
+  <li><span class="btnname">Parts</span> becomes <b>Layers</b>: tick boxes show or hide layers, and <b>Only</b> shows one layer by itself.</li>
+  <li>Tap two points to measure the straight distance between them. On a 2D drawing the taps do not snap to lines.</li>
+  <li>Sizes are in mm or inches if the file says which; otherwise they are in drawing units.</li>
+  <li>A DXF with height (a 3D wireframe) opens in the 3D view as lines. The view buttons, FIT and DIM work, and two taps measure between points, snapping to line ends.</li>
+  <li>Only text-format (ASCII) DXF is read. Binary DXF and DWG are not.</li>
+</ul>
+<h3>Siemens NX parts (.prt)</h3>
+<ul>
+  <li>Open a .prt like any other file. It is converted to STEP inside your browser and then opens as normal. The first time, the converter takes a moment to load; after that it is kept.</li>
+  <li>While the NX part's tab is open, the <span class="btnname">STEP</span> button in the top bar saves the converted part as a .step file.</li>
+  <li>Only the solid shape comes across: no colours, assembly positions, PMI or feature history.</li>
+  <li>NX support is new. If the viewer warns that the model may be missing faces, check your measurements against a STEP export from NX.</li>
+</ul>
+
+<h2 id="tips">12. Tips and troubleshooting</h2>
+<ul>
+  <li><b>Use STEP where you can.</b> STEP, IGES and BREP keep exact geometry. Meshes (STL, OBJ, 3MF, glTF) are only as exact as their triangles, so a curved hole can read slightly undersize.</li>
+  <li><b>A hole's diameter comes from Face / hole</b>, not from picking two points on its wall: two points on the wall measure a chord.</li>
+  <li><b>The panel is in the way?</b> Drag it aside; double-tap it to put it back.</li>
+  <li><b>Lost the model?</b> Press <span class="btnname">FIT</span>.</li>
+  <li><b>Can't tap a face inside the part?</b> Use <span class="btnname">CUT</span> to open it up, or hide parts in front of it from the parts list.</li>
+  <li><b>Wrong units?</b> Press <span class="btnname">mm / in</span> in the top bar. Every reading follows it.</li>
+  <li><b>Nothing happens when you tap?</b> Check which button is highlighted along the bottom: it sets what a tap does. Taps do nothing while Compare is on.</li>
+  <li><b>Not seeing a new feature?</b> Reload the page (Ctrl + F5 on a computer). Browsers can keep the old version for a few minutes after an update.</li>
+</ul>
+
+<footer>The screenshots show an example plate with a curved slot and seven blind holes. <a href="./">Back to the viewer</a></footer>
+</main>
+</body>
+</html>

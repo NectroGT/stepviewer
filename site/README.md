@@ -35,6 +35,12 @@ In Face / hole mode, a flat face shows its length × width beside its area. The 
 plane, as the smallest rectangle around it, so a face at an angle reads its true size. A round flat face shows its
 diameter instead.
 
+## How-to guide
+
+`help.html` is the user guide: a section per feature with steps and screenshots (`help/*.webp`, taken on an
+example plate). The start screen links to it. It loads nothing but this site's fonts, icons, `theme.js` and its
+images, under the same kind of Content Security Policy as the viewer. When a feature changes, update its section.
+
 ## Privacy
 
 - Files you open are read and processed inside your browser. Nothing is uploaded.
